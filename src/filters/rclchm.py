@@ -8,6 +8,7 @@ import posixpath
 from urllib.parse import unquote as urllib_unquote
 from urllib.parse import urlparse as urlparse_urlparse
 from html.parser import HTMLParser
+from pathlib import Path
 import subprocess
 
 import rclexecm
@@ -22,15 +23,47 @@ from rclexecm import logmsg as _deb
 # The official pychm module was later ported to Python3 with an identical interface, and packaged by
 # some distributions, and that's what we try to use first, before the bundled one. In this case, we
 # do use the chmlib shared library.
+# Keep the optional extension and its bindings in one removable directory.
+overlay = Path(__file__).resolve().with_name("chm-tools")
+use_overlay = sys.platform == "win32" and overlay.is_dir()
+if use_overlay:
+    sys.path.insert(0, str(overlay))
+
 try:
-    # First try the system (or recoll-local on Windows) version if any
-    from chm import chm, chmlib
-except:
-    try:
+    if use_overlay:
         from recollchm import chm, chmlib
-    except:
-        print("RECFILTERROR HELPERNOTFOUND python3:chm")
-        sys.exit(1)
+    else:
+        try:
+            from chm import chm, chmlib
+        except ImportError:
+            from recollchm import chm, chmlib
+except ImportError:
+    print("RECFILTERROR HELPERNOTFOUND python3:chm")
+    sys.exit(1)
+
+
+class BoundedCHMFile(chm.CHMFile):
+    def __init__(self, em):
+        super().__init__()
+        self.em = em
+
+    def start_budget(self):
+        self.remaining = self.em.budgetbytes
+
+    def _retrieve_object(self, ui, start, length):
+        # SWIG allocates the requested size before calling CHMLib. Clamp
+        # metadata reads to the object and check the budget before allocation.
+        length = min(length, max(0, ui.length - start))
+        if length == 0:
+            return 0, b""
+        self.remaining = min(self.remaining, self.em.budgetbytes)
+        if not 0 < length <= min(self.remaining, self.em.maxmembersize):
+            raise rclexecm.ExtractionLimit("CHM object exceeds expanded-byte limit")
+        self.remaining -= length
+        size, data = super()._retrieve_object(ui, start, length)
+        if size != length:
+            raise ValueError("could not read complete CHM object")
+        return size, data
 
 
 # Small helper routines
@@ -129,7 +162,9 @@ class ChmTopicsParser(HTMLParser):
         if len(localpath) != 0 and localpath.find("#") == -1:
             if localpath[0] != "/":
                 localpath = "/" + localpath
-            self.rclchm.contents.append(localpath.encode(self.rclchm.charset))
+            path = localpath.encode(self.rclchm.charset)
+            if not self.rclchm.bounded or self.rclchm.remember(path):
+                self.rclchm.contents.append(path)
 
 
 # Used when there is no Topics node. Walk the links tree
@@ -138,11 +173,12 @@ class ChmWalker(HTMLParser):
     found in the tree from the top node given as input, and augments
     the contents list."""
 
-    def __init__(self, rclchm, path, contents):
+    def __init__(self, rclchm, path, contents, links=None):
         HTMLParser.__init__(self)
         self.rclchm = rclchm
         self.chm = rclchm.chm
         self.contents = contents
+        self.links = links
         if type(path) == type(""):
             path = path.encode(self.rclchm.charset)
         self.path = posixpath.normpath(path)
@@ -177,10 +213,14 @@ class ChmWalker(HTMLParser):
 
         if path:
             bpath = path.encode(self.rclchm.charset)
-            if path[0] == "/"[0]:
+            if path.startswith("/"):
                 npath = posixpath.normpath(bpath)
             else:
                 npath = posixpath.normpath(posixpath.join(self.dir, bpath))
+            if self.links is not None:
+                if self.rclchm.remember(npath):
+                    self.links.append(npath)
+                return
             if not npath in self.contents:
                 # _deb("Going into [%s] paths [%s]\n" % (npath,str(self.contents)))
                 text = getfile(self.chm, npath)
@@ -200,7 +240,8 @@ class rclCHM:
 
     def __init__(self, em):
         self.contents = []
-        self.chm = chm.CHMFile()
+        self.bounded = use_overlay
+        self.chm = BoundedCHMFile(em) if self.bounded else chm.CHMFile()
         self.em = em
         cf = em.config()
         self.catenate = cf.getConfParam("chmcatenate")
@@ -213,6 +254,36 @@ class rclCHM:
         self._headtagre = re.compile(rb"</head>", re.IGNORECASE)
         self._headerre = re.compile(rb"(<head.*</head>)", re.IGNORECASE | re.DOTALL)
         self._bodyre = re.compile(rb"<body[^>]*>(.*)</body>", re.IGNORECASE | re.DOTALL)
+
+    def remember(self, path):
+        if path in self.seen:
+            return False
+        if len(self.seen) >= self.em.budgetentries:
+            raise rclexecm.ExtractionLimit("CHM entry limit exceeded")
+        self.seen.add(path)
+        return True
+
+    def walk_bounded(self, home):
+        home = posixpath.normpath(home)
+        self.remember(home)
+        pending = [home]
+        while pending:
+            path = pending.pop()
+            text = getfile(self.chm, path)
+            if not text:
+                if path == home:
+                    return False
+                continue
+            links = []
+            walker = ChmWalker(self, path, self.contents, links)
+            text, self.charset = self.fixencoding(text)
+            walker.feed(text)
+            walker.close()
+            pending.extend(reversed(links))
+        return True
+
+    def output_limit(self):
+        return min(self.em.budgetbytes, self.em.maxmembersize)
 
     def extractone(self, path, norclaptag=False):
         """Extract one path-named internal file from the chm file"""
@@ -236,11 +307,20 @@ class rclCHM:
                 doc = self._headtagre.sub(
                     b'<meta name="rclaptg" content="chm"></head>', doc
                 )
+            if self.bounded and len(doc) > self.output_limit():
+                raise rclexecm.ExtractionLimit("CHM HTML exceeds expanded-byte limit")
             return (True, doc, path, iseof)
         return (False, "", path, iseof)
 
     def dumpall(self):
-        alltxt = b""
+        alltxt = bytearray()
+
+        def append(*parts):
+            if self.bounded and len(alltxt) + sum(map(len, parts)) > self.output_limit():
+                raise rclexecm.ExtractionLimit("CHM concatenated HTML exceeds expanded-byte limit")
+            for part in parts:
+                alltxt.extend(part)
+
         first = True
         for pth in self.contents:
             ret, doc, path, iseof = self.extractone(pth, norclaptag=True)
@@ -257,21 +337,21 @@ class rclCHM:
                         title = self.chm.title.encode(self.charset)
                     else:
                         title = self.chm.title
-                    header = re.sub(
-                        rb"<title.*</title>",
-                        b"<title>" + title + b"</title>",
-                        doc,
-                        re.IGNORECASE | re.DOTALL,
-                    )
+                    replacement = b"<title>" + title + b"</title>"
+                    if self.bounded:
+                        header = re.sub(rb"<title.*</title>", lambda _: replacement, header,
+                                        flags=re.IGNORECASE | re.DOTALL)
+                    else:
+                        header = re.sub(rb"<title.*</title>", replacement, doc, re.IGNORECASE | re.DOTALL)
                     first = False
-                    alltxt += header + b"<body>"
+                    append(header, b"<body>")
             body = self._bodyre.search(doc)
             if body:
                 body = body[1]
                 # _deb("BODY [%s]" % body[0:200])
-                alltxt += body
-        alltxt += b"</body></html>"
-        return alltxt
+                append(body)
+        append(b"</body></html>")
+        return bytes(alltxt)
 
     def fixencoding(self, text):
         """Fix encoding for supposedly html document. We do 2 things here:
@@ -301,6 +381,22 @@ class rclCHM:
         self.chm.CloseCHM()
 
     def openfile(self, params):
+        if not self.bounded:
+            return self._openfile(params)
+
+        self.seen = set()
+        self.chm.start_budget()
+        try:
+            if self._openfile(params):
+                self.em.setfield("Archiveentries", str(len(self.contents)))
+                return True
+        except Exception:
+            self.closefile()
+            raise
+        self.closefile()
+        return False
+
+    def _openfile(self, params):
         """Open the chm file and build the contents list by extracting and
         parsing the Topics object"""
 
@@ -333,6 +429,8 @@ class rclCHM:
             home = self.chm.home
             if home[0] != b"/"[0]:
                 home = b"/" + home
+            if self.bounded:
+                return self.walk_bounded(home)
             text = getfile(self.chm, home)
             if not text:
                 self.em.rclog("No topics and no home content")
@@ -354,9 +452,22 @@ class rclCHM:
         return True
 
     def getipath(self, params):
-        return self.extractone(params["ipath"])
+        try:
+            return self.extractone(params["ipath"])
+        except Exception:
+            if self.bounded:
+                self.closefile()
+            raise
 
     def getnext(self, params):
+        try:
+            return self._getnext()
+        except Exception:
+            if self.bounded:
+                self.closefile()
+            raise
+
+    def _getnext(self):
         if self.catenate:
             alltxt = self.dumpall()
             self.closefile()

@@ -216,6 +216,27 @@ jobs:
           path: src/dist/recoll-headless-windows-ocr-${{ matrix.arch }}.zip
           if-no-files-found: error
 
+      - name: Build optional specialist reader packs
+        shell: pwsh
+        run: |
+          $inputs = Join-Path $env:RUNNER_TEMP "recoll-specialist"
+          $readobj = (Get-Command llvm-readobj.exe -CommandType Application).Source
+          $tar = Join-Path $env:SystemRoot "System32\tar.exe"
+          foreach ($pack in @("chm", "djvu", "wordperfect")) {
+            python -IB packaging/windows/specialist_pack.py --pack $pack --arch "${{ matrix.arch }}" --inputs $inputs --acquire
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -IB packaging/windows/specialist_pack.py --pack $pack --arch "${{ matrix.arch }}" --inputs $inputs `
+              --output "src/dist/recoll-headless-windows-specialist-$pack-${{ matrix.arch }}.zip" --readobj $readobj --tar $tar
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Upload optional specialist reader packs
+        uses: actions/upload-artifact@v6
+        with:
+          name: recoll-headless-windows-specialist-${{ matrix.arch }}
+          path: src/dist/recoll-headless-windows-specialist-*-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
   release:
     name: Publish Windows release
     needs: build

@@ -211,13 +211,16 @@ def extract_poppler_package(archive, output, prefix, name, tar):
             raise ValueError(f"{archive.name}: expected a regular file for {member}")
 
 
-def stage_utf8_manifest(executable, source, readobj):
+def stage_utf8_manifest(executable, source, readobj, *, allow_version=False):
     # An embedded manifest would take precedence over this sidecar.
     result = subprocess.run(
         [readobj, "--coff-resources", executable], capture_output=True, timeout=30, check=False,
     )
-    if result.returncode or not re.search(rb"Resources \[\s*\]", result.stdout):
-        raise ValueError(f"{executable.name}: expected no PE resources before adding the UTF-8 manifest")
+    empty = re.search(rb"Resources \[\s*\]", result.stdout)
+    types = [line.strip() for line in result.stdout.splitlines() if line.startswith(b"  Type: ")]
+    version_only = allow_version and types == [b"Type: VERSIONINFO (ID 16) ["]
+    if result.returncode or not (empty or version_only):
+        raise ValueError(f"{executable.name}: unexpected PE resources before adding the UTF-8 manifest")
     template = (source / "packaging/windows/poppler.manifest").read_text(encoding="utf-8")
     manifest = template.replace("Recoll.Poppler", f"Recoll.Filters.{executable.stem}")
     executable.with_suffix(".exe.manifest").write_text(manifest, encoding="utf-8")
@@ -613,6 +616,8 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
         evidence["pe"].update(document_binaries)
         evidence["pe"].update(archive_binaries)
         evidence["pe"].update(media_binaries)
+        from capability_assets import stage_capabilities
+        evidence["capabilities"] = stage_capabilities(package, Path(scratch), source, arch, evidence)
         (package / "runtime-inputs.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
         package.rename(output)
 

@@ -1,0 +1,525 @@
+diff --git a/src/filters/rclbasehandler.py b/src/filters/rclbasehandler.py
+index f3d794f7..197716c8 100644
+--- a/src/filters/rclbasehandler.py
++++ b/src/filters/rclbasehandler.py
+@@ -54,6 +54,8 @@ class RclBaseHandler(object):
+             # Note: "html_text" can change self.outputmimetype and
+             # output text/plain
+             html = self.html_text(fn)
++        except rclexecm.ExtractionLimit:
++            raise
+         except Exception as err:
+             # import traceback
+             # traceback.print_exc()
+diff --git a/src/filters/rclchm.py b/src/filters/rclchm.py
+index 362b1a8e..ea2680c3 100755
+--- a/src/filters/rclchm.py
++++ b/src/filters/rclchm.py
+@@ -8,6 +8,7 @@ import posixpath
+ from urllib.parse import unquote as urllib_unquote
+ from urllib.parse import urlparse as urlparse_urlparse
+ from html.parser import HTMLParser
++from pathlib import Path
+ import subprocess
+ 
+ import rclexecm
+@@ -22,15 +23,47 @@ from rclexecm import logmsg as _deb
+ # The official pychm module was later ported to Python3 with an identical interface, and packaged by
+ # some distributions, and that's what we try to use first, before the bundled one. In this case, we
+ # do use the chmlib shared library.
++# Keep the optional extension and its bindings in one removable directory.
++overlay = Path(__file__).resolve().with_name("chm-tools")
++use_overlay = sys.platform == "win32" and overlay.is_dir()
++if use_overlay:
++    sys.path.insert(0, str(overlay))
++
+ try:
+-    # First try the system (or recoll-local on Windows) version if any
+-    from chm import chm, chmlib
+-except:
+-    try:
++    if use_overlay:
+         from recollchm import chm, chmlib
+-    except:
+-        print("RECFILTERROR HELPERNOTFOUND python3:chm")
+-        sys.exit(1)
++    else:
++        try:
++            from chm import chm, chmlib
++        except ImportError:
++            from recollchm import chm, chmlib
++except ImportError:
++    print("RECFILTERROR HELPERNOTFOUND python3:chm")
++    sys.exit(1)
++
++
++class BoundedCHMFile(chm.CHMFile):
++    def __init__(self, em):
++        super().__init__()
++        self.em = em
++
++    def start_budget(self):
++        self.remaining = self.em.budgetbytes
++
++    def _retrieve_object(self, ui, start, length):
++        # SWIG allocates the requested size before calling CHMLib. Clamp
++        # metadata reads to the object and check the budget before allocation.
++        length = min(length, max(0, ui.length - start))
++        if length == 0:
++            return 0, b""
++        self.remaining = min(self.remaining, self.em.budgetbytes)
++        if not 0 < length <= min(self.remaining, self.em.maxmembersize):
++            raise rclexecm.ExtractionLimit("CHM object exceeds expanded-byte limit")
++        self.remaining -= length
++        size, data = super()._retrieve_object(ui, start, length)
++        if size != length:
++            raise ValueError("could not read complete CHM object")
++        return size, data
+ 
+ 
+ # Small helper routines
+@@ -129,7 +162,9 @@ class ChmTopicsParser(HTMLParser):
+         if len(localpath) != 0 and localpath.find("#") == -1:
+             if localpath[0] != "/":
+                 localpath = "/" + localpath
+-            self.rclchm.contents.append(localpath.encode(self.rclchm.charset))
++            path = localpath.encode(self.rclchm.charset)
++            if not self.rclchm.bounded or self.rclchm.remember(path):
++                self.rclchm.contents.append(path)
+ 
+ 
+ # Used when there is no Topics node. Walk the links tree
+@@ -138,11 +173,12 @@ class ChmWalker(HTMLParser):
+     found in the tree from the top node given as input, and augments
+     the contents list."""
+ 
+-    def __init__(self, rclchm, path, contents):
++    def __init__(self, rclchm, path, contents, links=None):
+         HTMLParser.__init__(self)
+         self.rclchm = rclchm
+         self.chm = rclchm.chm
+         self.contents = contents
++        self.links = links
+         if type(path) == type(""):
+             path = path.encode(self.rclchm.charset)
+         self.path = posixpath.normpath(path)
+@@ -177,10 +213,14 @@ class ChmWalker(HTMLParser):
+ 
+         if path:
+             bpath = path.encode(self.rclchm.charset)
+-            if path[0] == "/"[0]:
++            if path.startswith("/"):
+                 npath = posixpath.normpath(bpath)
+             else:
+                 npath = posixpath.normpath(posixpath.join(self.dir, bpath))
++            if self.links is not None:
++                if self.rclchm.remember(npath):
++                    self.links.append(npath)
++                return
+             if not npath in self.contents:
+                 # _deb("Going into [%s] paths [%s]\n" % (npath,str(self.contents)))
+                 text = getfile(self.chm, npath)
+@@ -200,7 +240,8 @@ class rclCHM:
+ 
+     def __init__(self, em):
+         self.contents = []
+-        self.chm = chm.CHMFile()
++        self.bounded = use_overlay
++        self.chm = BoundedCHMFile(em) if self.bounded else chm.CHMFile()
+         self.em = em
+         cf = em.config()
+         self.catenate = cf.getConfParam("chmcatenate")
+@@ -214,6 +255,36 @@ class rclCHM:
+         self._headerre = re.compile(rb"(<head.*</head>)", re.IGNORECASE | re.DOTALL)
+         self._bodyre = re.compile(rb"<body[^>]*>(.*)</body>", re.IGNORECASE | re.DOTALL)
+ 
++    def remember(self, path):
++        if path in self.seen:
++            return False
++        if len(self.seen) >= self.em.budgetentries:
++            raise rclexecm.ExtractionLimit("CHM entry limit exceeded")
++        self.seen.add(path)
++        return True
++
++    def walk_bounded(self, home):
++        home = posixpath.normpath(home)
++        self.remember(home)
++        pending = [home]
++        while pending:
++            path = pending.pop()
++            text = getfile(self.chm, path)
++            if not text:
++                if path == home:
++                    return False
++                continue
++            links = []
++            walker = ChmWalker(self, path, self.contents, links)
++            text, self.charset = self.fixencoding(text)
++            walker.feed(text)
++            walker.close()
++            pending.extend(reversed(links))
++        return True
++
++    def output_limit(self):
++        return min(self.em.budgetbytes, self.em.maxmembersize)
++
+     def extractone(self, path, norclaptag=False):
+         """Extract one path-named internal file from the chm file"""
+ 
+@@ -236,11 +307,20 @@ class rclCHM:
+                 doc = self._headtagre.sub(
+                     b'<meta name="rclaptg" content="chm"></head>', doc
+                 )
++            if self.bounded and len(doc) > self.output_limit():
++                raise rclexecm.ExtractionLimit("CHM HTML exceeds expanded-byte limit")
+             return (True, doc, path, iseof)
+         return (False, "", path, iseof)
+ 
+     def dumpall(self):
+-        alltxt = b""
++        alltxt = bytearray()
++
++        def append(*parts):
++            if self.bounded and len(alltxt) + sum(map(len, parts)) > self.output_limit():
++                raise rclexecm.ExtractionLimit("CHM concatenated HTML exceeds expanded-byte limit")
++            for part in parts:
++                alltxt.extend(part)
++
+         first = True
+         for pth in self.contents:
+             ret, doc, path, iseof = self.extractone(pth, norclaptag=True)
+@@ -257,21 +337,21 @@ class rclCHM:
+                         title = self.chm.title.encode(self.charset)
+                     else:
+                         title = self.chm.title
+-                    header = re.sub(
+-                        rb"<title.*</title>",
+-                        b"<title>" + title + b"</title>",
+-                        doc,
+-                        re.IGNORECASE | re.DOTALL,
+-                    )
++                    replacement = b"<title>" + title + b"</title>"
++                    if self.bounded:
++                        header = re.sub(rb"<title.*</title>", lambda _: replacement, header,
++                                        flags=re.IGNORECASE | re.DOTALL)
++                    else:
++                        header = re.sub(rb"<title.*</title>", replacement, doc, re.IGNORECASE | re.DOTALL)
+                     first = False
+-                    alltxt += header + b"<body>"
++                    append(header, b"<body>")
+             body = self._bodyre.search(doc)
+             if body:
+                 body = body[1]
+                 # _deb("BODY [%s]" % body[0:200])
+-                alltxt += body
+-        alltxt += b"</body></html>"
+-        return alltxt
++                append(body)
++        append(b"</body></html>")
++        return bytes(alltxt)
+ 
+     def fixencoding(self, text):
+         """Fix encoding for supposedly html document. We do 2 things here:
+@@ -301,6 +381,22 @@ class rclCHM:
+         self.chm.CloseCHM()
+ 
+     def openfile(self, params):
++        if not self.bounded:
++            return self._openfile(params)
++
++        self.seen = set()
++        self.chm.start_budget()
++        try:
++            if self._openfile(params):
++                self.em.setfield("Archiveentries", str(len(self.contents)))
++                return True
++        except Exception:
++            self.closefile()
++            raise
++        self.closefile()
++        return False
++
++    def _openfile(self, params):
+         """Open the chm file and build the contents list by extracting and
+         parsing the Topics object"""
+ 
+@@ -333,6 +429,8 @@ class rclCHM:
+             home = self.chm.home
+             if home[0] != b"/"[0]:
+                 home = b"/" + home
++            if self.bounded:
++                return self.walk_bounded(home)
+             text = getfile(self.chm, home)
+             if not text:
+                 self.em.rclog("No topics and no home content")
+@@ -354,9 +452,22 @@ class rclCHM:
+         return True
+ 
+     def getipath(self, params):
+-        return self.extractone(params["ipath"])
++        try:
++            return self.extractone(params["ipath"])
++        except Exception:
++            if self.bounded:
++                self.closefile()
++            raise
+ 
+     def getnext(self, params):
++        try:
++            return self._getnext()
++        except Exception:
++            if self.bounded:
++                self.closefile()
++            raise
++
++    def _getnext(self):
+         if self.catenate:
+             alltxt = self.dumpall()
+             self.closefile()
+diff --git a/src/filters/rcldjvu.py b/src/filters/rcldjvu.py
+index 76147c28..d84113d3 100755
+--- a/src/filters/rcldjvu.py
++++ b/src/filters/rcldjvu.py
+@@ -22,6 +22,7 @@ import sys
+ import rclexecm
+ import subprocess
+ import codecs
++from pathlib import Path
+ 
+ from rclbasehandler import RclBaseHandler
+ 
+@@ -33,20 +34,44 @@ class DJVUExtractor(RclBaseHandler):
+ 
+     def __init__(self, em):
+         super(DJVUExtractor, self).__init__(em)
+-        self.djvutxt = rclexecm.which("djvutxt")
++        overlay = Path(__file__).resolve().with_name("djvu-tools") / "bin"
++        self.bundled = sys.platform == "win32" and overlay.is_dir()
++
++        def find_tool(name):
++            if self.bundled:
++                path = overlay / (name + ".exe")
++                return str(path) if path.is_file() else None
++            return rclexecm.which(name)
++
++        self.djvutxt = find_tool("djvutxt")
+         if not self.djvutxt:
+             print("RECFILTERROR HELPERNOTFOUND djvutxt")
+             sys.exit(1)
+-        self.djvused = rclexecm.which("djvused")
++        self.djvused = find_tool("djvused")
+ 
+     def html_text(self, fn):
+         self.em.setmimetype("text/html")
+         fn = rclexecm.subprocfile(fn)
++        limit = min(self.em.budgetbytes, self.em.maxmembersize) if self.bundled else 0
++        remaining = limit
++
++        def converter_output(command):
++            nonlocal remaining
++            if not self.bundled:
++                return subprocess.check_output(command)
++            try:
++                output = rclexecm.bounded_output(command, remaining)
++            except subprocess.CalledProcessError as error:
++                remaining -= len(error.output or b"")
++                raise
++            remaining -= len(output)
++            return output
++
+         # Extract metadata
+         metadata = b""
+         if self.djvused:
+             try:
+-                metadata = subprocess.check_output(
++                metadata = converter_output(
+                     [
+                         self.djvused,
+                         fn,
+@@ -55,7 +80,9 @@ class DJVUExtractor(RclBaseHandler):
+                         "select;print-meta;select 1;print-meta",
+                     ]
+                 )
+-            except Exception as e:
++            except rclexecm.ExtractionLimit:
++                raise
++            except (OSError, subprocess.CalledProcessError) as e:
+                 self.em.rclog(f"djvused failed: {e}")
+         fields = (
+             b"author",
+@@ -68,7 +95,7 @@ class DJVUExtractor(RclBaseHandler):
+         )
+         metadic = {}
+         for f in fields:
+-            metadic[f] = b""
++            metadic[f] = bytearray()
+         if metadata.startswith(codecs.BOM_UTF8):
+             metadata = metadata[_BOMLEN:]
+ 
+@@ -78,34 +105,39 @@ class DJVUExtractor(RclBaseHandler):
+                 nm = ll[0].strip().lower()
+                 if nm in fields:
+                     value = (b" ".join(ll[1:])).strip(b' \t"')
+-                    metadic[nm] += value + b" "
++                    metadic[nm].extend(value + b" ")
+         # self.em.rclog(f"METADIC: {metadic}")
+ 
+         # Main text
+-        txtdata = subprocess.check_output([self.djvutxt, fn])
++        txtdata = converter_output([self.djvutxt, fn])
++
++        data = bytearray(b"<html><head>\n")
++
++        def append(*parts):
++            if self.bundled and len(data) + sum(map(len, parts)) > limit:
++                raise rclexecm.ExtractionLimit("DjVu HTML exceeds expanded-byte limit")
++            for part in parts:
++                data.extend(part)
++
++        def escaped(value):
++            if self.bundled:
++                # Count the expansion before allocating escaped text.
++                size = len(value) + sum(value.count(char) * extra for char, extra in (
++                    (b"&", 4), (b"<", 3), (b">", 3), (b'"', 5),
++                ))
++                if size > limit - len(data):
++                    raise rclexecm.ExtractionLimit("DjVu HTML exceeds expanded-byte limit")
++            return rclexecm.htmlescape(value)
+ 
+-        data = b"<html><head>\n"
+         if metadic[b"title"]:
+-            data += (
+-                b"<title>"
+-                + rclexecm.htmlescape(metadic[b"title"].strip())
+-                + b"</title>\n"
+-            )
+-        data += b'<meta http-equiv="Content-Type" content="text/html;charset=UTF-8">\n'
++            append(b"<title>", escaped(metadic[b"title"].strip()), b"</title>\n")
++        append(b'<meta http-equiv="Content-Type" content="text/html;charset=UTF-8">\n')
+         for nm in [nm for nm in fields if nm != b"title"]:
+             if metadic[nm]:
+-                data += (
+-                    b'<meta name="'
+-                    + nm
+-                    + b'" content="'
+-                    + rclexecm.htmlescape(metadic[nm].strip())
+-                    + b'">\n'
+-                )
+-        data += b"</head><body><pre>"
+-
+-        data += rclexecm.htmlescape(txtdata)
+-        data += b"</pre></body></html>"
+-        return data
++                append(b'<meta name="', nm, b'" content="', escaped(metadic[nm].strip()), b'">\n')
++        append(b"</head><body><pre>")
++        append(escaped(txtdata), b"</pre></body></html>")
++        return bytes(data)
+ 
+ 
+ # Main program: create protocol handler and extractor and run them
+diff --git a/src/python/pychm/recollchm/chm.py b/src/python/pychm/recollchm/chm.py
+index d7297023..28883447 100644
+--- a/src/python/pychm/recollchm/chm.py
++++ b/src/python/pychm/recollchm/chm.py
+@@ -200,6 +200,9 @@ class CHMFile:
+     def __init__(self):
+         self.searchable = 0
+ 
++    def _retrieve_object(self, ui, start, length):
++        return chmlib.chm_retrieve_object(self.file, ui, start, length)
++
+     def LoadCHM(self, archiveName):
+         '''Loads a CHM archive.
+         This function will also call GetArchiveInfo to obtain information
+@@ -248,7 +251,7 @@ class CHMFile:
+             sys.stderr.write('GetArchiveInfo: #SYSTEM does not exist\n')
+             return 0
+ 
+-        size, text = chmlib.chm_retrieve_object(self.file, ui, 4, ui.length)
++        size, text = self._retrieve_object(ui, 4, ui.length)
+         if (size == 0):
+             sys.stderr.write('GetArchiveInfo: file size = 0\n')
+             return 0
+@@ -326,7 +329,7 @@ class CHMFile:
+             if (res != chmlib.CHM_RESOLVE_SUCCESS):
+                 return None
+ 
+-        size, text = chmlib.chm_retrieve_object(self.file, ui, 0, ui.length)
++        size, text = self._retrieve_object(ui, 0, ui.length)
+         if (size == 0):
+             sys.stderr.write('GetTopicsTree: file size = 0\n')
+             return None
+@@ -345,7 +348,7 @@ class CHMFile:
+             if (res != chmlib.CHM_RESOLVE_SUCCESS):
+                 return None
+ 
+-        size, text = chmlib.chm_retrieve_object(self.file, ui, 0, ui.length)
++        size, text = self._retrieve_object(ui, 0, ui.length)
+         if (size == 0):
+             sys.stderr.write('GetIndex: file size = 0\n')
+             return None
+@@ -381,7 +384,7 @@ class CHMFile:
+                 st = 0
+             else:
+                 st = long(start)
+-            return chmlib.chm_retrieve_object(self.file, ui, st, len)
++            return self._retrieve_object(ui, st, len)
+         else:
+             return (0, '')
+ 
+@@ -437,7 +440,7 @@ class CHMFile:
+         if (result != chmlib.CHM_RESOLVE_SUCCESS):
+             return -1
+ 
+-        size, text = chmlib.chm_retrieve_object(self.file, ui, 0, 8)
++        size, text = self._retrieve_object(ui, 0, 8)
+         if (size < 8):
+             return -2
+ 
+@@ -448,7 +451,7 @@ class CHMFile:
+         if num_entries < 1:
+             return -3
+ 
+-        size, text = chmlib.chm_retrieve_object(self.file, ui, 8, entry_size)
++        size, text = self._retrieve_object(ui, 8, entry_size)
+         if (size < entry_size):
+             return -4
+ 
+@@ -461,7 +464,7 @@ class CHMFile:
+         if (result != chmlib.CHM_RESOLVE_SUCCESS):
+             return -5
+ 
+-        size, text = chmlib.chm_retrieve_object(self.file, ui, 0, ui.length)
++        size, text = self._retrieve_object(ui, 0, ui.length)
+         if (size == 0):
+             return -6
+ 
+diff --git a/src/python/pychm/recollchm/chm_lib.c b/src/python/pychm/recollchm/chm_lib.c
+index e3a68bc6..c8e59adb 100644
+--- a/src/python/pychm/recollchm/chm_lib.c
++++ b/src/python/pychm/recollchm/chm_lib.c
+@@ -807,13 +807,17 @@ struct chmFile *chm_open(const char *filename)
+         return NULL;
+     }
+ #else
+-    if ((newHandle->fd=CreateFileA(filename,
+-                                   GENERIC_READ,
+-                                   0,
+-                                   NULL,
+-                                   OPEN_EXISTING,
+-                                   FILE_ATTRIBUTE_NORMAL,
+-                                   NULL)) == CHM_NULL_FD)
++    /* Recoll passes UTF-8 filenames through the Python filter protocol. */
++    int wide_len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, NULL, 0);
++    WCHAR *wide_name = wide_len > 0 ? malloc((size_t)wide_len * sizeof(WCHAR)) : NULL;
++    if (wide_name != NULL)
++    {
++        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, wide_name, wide_len) > 0)
++            newHandle->fd = CreateFileW(wide_name, GENERIC_READ, FILE_SHARE_READ, NULL,
++                                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
++        free(wide_name);
++    }
++    if (newHandle->fd == CHM_NULL_FD)
+     {
+         free(newHandle);
+         return NULL;

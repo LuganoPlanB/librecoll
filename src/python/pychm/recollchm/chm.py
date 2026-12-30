@@ -200,6 +200,9 @@ class CHMFile:
     def __init__(self):
         self.searchable = 0
 
+    def _retrieve_object(self, ui, start, length):
+        return chmlib.chm_retrieve_object(self.file, ui, start, length)
+
     def LoadCHM(self, archiveName):
         '''Loads a CHM archive.
         This function will also call GetArchiveInfo to obtain information
@@ -248,7 +251,7 @@ class CHMFile:
             sys.stderr.write('GetArchiveInfo: #SYSTEM does not exist\n')
             return 0
 
-        size, text = chmlib.chm_retrieve_object(self.file, ui, 4, ui.length)
+        size, text = self._retrieve_object(ui, 4, ui.length)
         if (size == 0):
             sys.stderr.write('GetArchiveInfo: file size = 0\n')
             return 0
@@ -326,7 +329,7 @@ class CHMFile:
             if (res != chmlib.CHM_RESOLVE_SUCCESS):
                 return None
 
-        size, text = chmlib.chm_retrieve_object(self.file, ui, 0, ui.length)
+        size, text = self._retrieve_object(ui, 0, ui.length)
         if (size == 0):
             sys.stderr.write('GetTopicsTree: file size = 0\n')
             return None
@@ -345,7 +348,7 @@ class CHMFile:
             if (res != chmlib.CHM_RESOLVE_SUCCESS):
                 return None
 
-        size, text = chmlib.chm_retrieve_object(self.file, ui, 0, ui.length)
+        size, text = self._retrieve_object(ui, 0, ui.length)
         if (size == 0):
             sys.stderr.write('GetIndex: file size = 0\n')
             return None
@@ -381,7 +384,7 @@ class CHMFile:
                 st = 0
             else:
                 st = long(start)
-            return chmlib.chm_retrieve_object(self.file, ui, st, len)
+            return self._retrieve_object(ui, st, len)
         else:
             return (0, '')
 
@@ -437,7 +440,7 @@ class CHMFile:
         if (result != chmlib.CHM_RESOLVE_SUCCESS):
             return -1
 
-        size, text = chmlib.chm_retrieve_object(self.file, ui, 0, 8)
+        size, text = self._retrieve_object(ui, 0, 8)
         if (size < 8):
             return -2
 
@@ -448,7 +451,7 @@ class CHMFile:
         if num_entries < 1:
             return -3
 
-        size, text = chmlib.chm_retrieve_object(self.file, ui, 8, entry_size)
+        size, text = self._retrieve_object(ui, 8, entry_size)
         if (size < entry_size):
             return -4
 
@@ -461,7 +464,7 @@ class CHMFile:
         if (result != chmlib.CHM_RESOLVE_SUCCESS):
             return -5
 
-        size, text = chmlib.chm_retrieve_object(self.file, ui, 0, ui.length)
+        size, text = self._retrieve_object(ui, 0, ui.length)
         if (size == 0):
             return -6
 

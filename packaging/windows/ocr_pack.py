@@ -22,7 +22,7 @@ PROGRAM = "tesseract.exe"
 LANGUAGES = ("eng", "ita", "fra", "deu")
 
 
-def extract_package(archive, dest, prefix, tar, data_file=None):
+def extract_package(archive, dest, prefix, tar, data_file=None, *, programs=(PROGRAM,), resources=()):
     members = []
     for member in run_tar(tar, "-tf", archive):
         if member.endswith("/"):
@@ -31,9 +31,10 @@ def extract_package(archive, dest, prefix, tar, data_file=None):
         if path.is_absolute() or "\\" in member or ":" in member or ".." in path.parts:
             raise ValueError(f"{archive.name}: unsafe tar member {member!r}")
         if (member == ".PKGINFO" or member.startswith(f"{prefix}/share/licenses/")
+                or any(member.startswith(f"{prefix}/{directory}/") for directory in resources)
                 or (data_file and member == f"{prefix}/share/tessdata/{data_file}")
                 or (not data_file and path.parts[:-1] == (prefix, "bin")
-                    and (path.suffix.casefold() == ".dll" or path.name == PROGRAM))):
+                    and (path.suffix.casefold() == ".dll" or path.name in programs))):
             members.append(member)
     if ".PKGINFO" not in members or len(members) != len({name.casefold() for name in members}):
         raise ValueError(f"{archive.name}: missing metadata or conflicting tar members")

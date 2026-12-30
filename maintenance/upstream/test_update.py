@@ -320,6 +320,30 @@ class UpdateTests(unittest.TestCase):
         self.assert_topic(target)
         self.assertEqual((self.topic / FEATURE).read_text(), resolved)
 
+    def test_refresh_rescans_same_size_edit_with_preserved_mtime(self):
+        text = self.original.replace("feature=base", "feature=upstream")
+        write(self.upstream, FEATURE, text)
+        target = commit(self.upstream, "Overlap with fork patch")
+        session = self.paused(f"conflicting {PATCH_ONE}")
+        edit = session / "edit" / FEATURE
+        replay = session / "replay.git"
+        # Model a filesystem or Git build that cannot distinguish the two
+        # edits by their stat fields, while keeping both inputs on disk.
+        git(replay, "config", "core.checkStat", "minimal")
+        git(replay, "config", "core.trustctime", "false")
+        old_time = 1_700_000_000_000_000_000
+        os.utime(edit, ns=(old_time, old_time))
+        self.assertIn("edited patch is empty", self.invoke("refresh", str(session), code=1))
+
+        reviewed = text.replace("feature=upstream", "feature=reviewed")
+        self.assertEqual(len(reviewed.encode()), len(edit.read_bytes()))
+        write(session / "edit", FEATURE, reviewed)
+        os.utime(edit, ns=(old_time, old_time))
+        self.invoke("refresh", str(session))
+        self.invoke("resume", str(session))
+        self.assert_topic(target)
+        self.assertEqual((self.topic / FEATURE).read_text(), reviewed)
+
     def test_rename_refresh(self):
         renamed = "src/feature-renamed.txt"
         git(self.upstream, "mv", FEATURE, renamed)

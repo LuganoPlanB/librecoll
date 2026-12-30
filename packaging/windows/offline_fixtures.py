@@ -2,8 +2,6 @@
 """Verify an immutable Windows bundle by indexing generated offline fixtures."""
 
 import argparse
-import base64
-import binascii
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -16,11 +14,15 @@ import sys
 import tempfile
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
+if sys.flags.isolated and __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from bounded_process import run_bounded
 from pristine_probe import (
     CONFIG, INDEX, MACHINES, QUERY, inspect_archive, isolated_profile,
     require_native_environment, validate_package, windows_write_access,
 )
+from runtime_support import query_hits
 
 
 ZIP_FILTER = "Share/filters/rclzip.py"
@@ -134,38 +136,6 @@ def generate_fixtures(documents):
          "sha256": hashlib.sha256((documents / fixture.filename).read_bytes()).hexdigest()}
         for fixture in FIXTURES
     ]
-
-
-def query_hits(stdout):
-    lines = stdout.splitlines()
-    header = b"Recoll query: "
-    if not lines or not lines[0].startswith(header) or not lines[0][len(header):].strip():
-        raise ValueError("expected Recoll query header")
-    count_text = re.fullmatch(rb"([0-9]+) results", lines[1]) if len(lines) > 1 else None
-    if count_text is None:
-        raise ValueError("expected exact Recoll result count")
-    count = int(count_text[1])
-
-    hits = []
-    for line in lines[2:]:
-        fields = line.split()
-        if len(fields) not in (2, 4):
-            raise ValueError("expected named Recoll result fields")
-        values = {}
-        for name, value in zip(fields[::2], fields[1::2]):
-            if name in values or name not in (b"url", b"ipath"):
-                raise ValueError("unexpected named Recoll result field")
-            try:
-                values[name] = base64.b64decode(value, validate=True).decode("utf-8")
-            except (binascii.Error, UnicodeError) as exc:
-                raise ValueError("invalid result field encoding") from exc
-        url = values.get(b"url", "")
-        if not url.startswith("file://"):
-            raise ValueError("expected a file URL in result")
-        hits.append((url[7:].replace("\\", "/").lstrip("/").casefold(), values.get(b"ipath", "")))
-    if count != len(hits):
-        raise ValueError(f"Recoll reported {count} results but emitted {len(hits)} result rows")
-    return count, hits
 
 
 def run_fixtures(package, root, report, timeout):

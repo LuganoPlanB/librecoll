@@ -84,14 +84,17 @@ class RuntimeStagingTests(unittest.TestCase):
         return subprocess.CompletedProcess(args, 0, output, "")
 
     def stage(self):
+        documents = {name: {"version": "fixture"} for name in ("antiword", "unrtf", "pyyaml")}
+        archives = {"7zip": {"version": "fixture"}, "python": {"py7zr": {"version": "fixture"}}}
+        media = {"python": {name: {"version": "fixture"} for name in ("pillow", "mutagen")}}
         with (
             patch.object(stage_runtime.subprocess, "run", side_effect=self.fake_readobj),
-            patch.object(stage_runtime, "stage_poppler", return_value=({}, {})),
+            patch.object(stage_runtime, "stage_poppler", return_value=({"version": "fixture"}, {})),
             patch.object(stage_runtime, "extract_document_compiler", return_value=(None, None, {})),
             patch.object(stage_runtime, "stage_lxml", return_value=({}, {})),
-            patch.object(stage_runtime, "stage_documents", return_value=({}, {})),
-            patch.object(stage_runtime, "stage_archives", return_value=({}, {})),
-            patch.object(stage_runtime, "stage_media", return_value=({}, {})),
+            patch.object(stage_runtime, "stage_documents", return_value=(documents, {})),
+            patch.object(stage_runtime, "stage_archives", return_value=(archives, {})),
+            patch.object(stage_runtime, "stage_media", return_value=(media, {})),
         ):
             stage_runtime.stage_runtime(
                 source=self.source, build=self.root / "build", installed=self.installed,
@@ -117,6 +120,25 @@ class RuntimeStagingTests(unittest.TestCase):
             "api-ms-win-crt-runtime-l1-1-0.dll", "nested.dll",
         ])
         self.assertEqual(report["pe"]["mainlib.dll"]["sha256"], stage_runtime.sha256(self.output / "mainlib.dll"))
+        capabilities = report["capabilities"]
+        self.assertEqual(capabilities["schema"], 1)
+        self.assertTrue((self.output / capabilities["entrypoint"]).is_file())
+        self.assertEqual(capabilities["resources"]["Share/capabilities/catalog.json"],
+                         stage_runtime.sha256(self.output / "Share/capabilities/catalog.json"))
+        from recoll_capabilities import conf_reader
+
+        mimemap = conf_reader(self.output)(self.output / "Share/examples/mimemap")
+        formats = json.loads((self.output / "Share/capabilities/catalog.json").read_bytes())["formats"]
+        for name, suffix, mime, section, alias in (
+            ("rtf", ".rtf", "text/rtf", "index", "application/rtf"),
+            ("odt", ".odt", "application/vnd.sun.xml.writer", "index", "application/vnd.oasis.opendocument.text"),
+            ("gzip", ".gz", "application/x-gzip", "", "application/gzip"),
+        ):
+            self.assertEqual(mimemap.get(suffix), mime)
+            self.assertEqual(formats[name]["dispatch"], {"mime": mime, "section": section})
+            self.assertEqual(formats[name]["mime_types"], [mime, alias])
+        self.assertEqual(formats["tar.gzip"]["dispatch"], {"mime": mimemap.get(".tar.gz"), "section": "index"})
+        self.assertEqual(formats["tar.gzip"]["requires"], [])
 
     def test_missing_transitive_import_does_not_publish(self):
         (self.installed / "bin/nested.dll").unlink()
