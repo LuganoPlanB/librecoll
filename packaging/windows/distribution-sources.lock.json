@@ -1,0 +1,818 @@
+{
+  "schema": 1,
+  "python": {
+    "lxml": {
+      "version": "6.2.1",
+      "url": "https://files.pythonhosted.org/packages/7c/b6/bf9f4746ced527642368ca56a9afe7f8c640fbf672c0f3d64d90f3d4a11f/lxml-6.2.1.tar.gz",
+      "sha256": "6cb01e7459e7a99d0e446ef323ec4e2c50549407d606756d1ed5f3e0dc82b8c6",
+      "publisher": "https://pypi.org/pypi/lxml/6.2.1/json"
+    },
+    "cpython": {
+      "version": "3.11.9",
+      "url": "https://www.python.org/ftp/python/3.11.9/Python-3.11.9.tar.xz",
+      "sha256": "9b1e896523fc510691126c864406d9360a3d1e986acbda59cda57b5abda45b87",
+      "publisher": "https://www.python.org/downloads/release/python-3119/",
+      "hash_reference": "https://lists.buildroot.org/pipermail/buildroot/2024-August/761251.html"
+    }
+  },
+  "msys2_publisher_keyring_sha256": "812888b88f6424bab5718993eac7f7672dc20f2c31680da80ca5f604c8e998ef",
+  "msys2": {
+    "mingw-w64-antiword@0.37-3": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-antiword-0.37-3.src.tar.zst",
+      "sha256": "f8a3df6bd30c947c441c12fcda67b677577816cb8484be1f9637c1421a7821dd",
+      "signature_sha256": "4f56759381ce43b30105684ab16551c2769cad70b37ef91389d3ba67367fb9b0",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "8ee99cf0b9bf244cac6eda9b71b60d475753061864f7d02c3c59fcf1ad9a456c",
+      "srcinfo_sha256": "525b634471102d9dd1889d867dc38a12809bd096311b004dfd0b9e7585177dac"
+    },
+    "mingw-w64-brotli@1.2.1-2": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-brotli-1.2.1-2.src.tar.zst",
+      "sha256": "44b8240951571f703c4429b4742374dc4eb389f94351cc223efa8edd56deb304",
+      "signature_sha256": "c0b2f4ecf60e233136a1fc25577e27a65384a0447a517fd58b5d5b6050096f9b",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "4b43b9f99198feba92e58388d23a1677911b5e141602ac79afd1a3f4b3e75a8c",
+      "srcinfo_sha256": "94dbfe6a4ae44f81e60aeb74eaa61091b0e30d317535e03eb32f210b3b72d600"
+    },
+    "mingw-w64-bzip2@1.0.8-4": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-bzip2-1.0.8-4.src.tar.zst",
+      "sha256": "fd9360917314d1cbccb3cb15ed8450d1e56b8a9f733b606504aba52c52159e54",
+      "signature_sha256": "c122fdd19f4f35dc886557f71dcd21c9f147d663344680035cdd88dc17814ab7",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "a82348d211ec09835b8d77de2e98d3153831a9389cdaf6cb8cfadf711096aa24",
+      "srcinfo_sha256": "306b97ef6dd1d114d2c1abf15dac61bdd90102865538b33d9810172f44a3f7cf"
+    },
+    "mingw-w64-curl@8.24.0-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-curl-8.24.0-1.src.tar.zst",
+      "sha256": "d018d9caf82229399e57e1e1abf685b37ce8196619667e0502e7ab9d34ade5ed",
+      "signature_sha256": "cce4c7ec66ce9f729c1267c1be5d40d865951ea5ca54e24d0442800507a34837",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "6711d007c1946ea429d4c4f2a24c4c80a712a028b58e37edbe183c0f369f02b4",
+      "srcinfo_sha256": "2848be5c2d0a921d00b340f0480f52226588e39b504e0c8139dc1bfea8152af4"
+    },
+    "mingw-w64-djvulibre@3.5.30-2": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-djvulibre-3.5.30-2.src.tar.zst",
+      "sha256": "526ab381aabb3f78c4ee49a9056eb85333c348c2a808d19711558e6e15ec9bd7",
+      "signature_sha256": "63ce35339df27b1fa19c63d18fa4de08456570dc3f03730dbfdd3cc5f00437b7",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "a7c0ce734e4a754046685504515bd8df84f21a222d28d73ca1e9297c3ee3a9a5",
+      "srcinfo_sha256": "feda959c304ac80574c5baac29fe42e46243dad8fc84d42737f29b1f89501aab"
+    },
+    "mingw-w64-freetype@2.15.0-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-freetype-2.15.0-1.src.tar.zst",
+      "sha256": "2f09c60b72bd249642d055aa5a34edf2577392e592415f3f4730dd37990b47ad",
+      "signature_sha256": "4ecd6179f3bf1ff12c85776ed409cee3eaeee2ee08b0174ec8edec750908200a",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "c1cd68a207ce2737a8938a9aa599bd5d78bddb7cfd410f49be8eac9f6d1e4793",
+      "srcinfo_sha256": "f8da91f7b4c0ffda9b307670b0ac2b189ba1f1a544cef2b09e7d73ba3fd1ed82",
+      "source_notices": [
+        {
+          "file": "LICENSE.TXT",
+          "source_archive_member": "mingw-w64-freetype/freetype-2.15.0.tar.xz",
+          "notice_member": "freetype-2.15.0/LICENSE.TXT",
+          "sha256": "bd36c8b474855fa294c2ec5c184544478ef3720aad37d65a6296a4f264fd2d3b"
+        },
+        {
+          "file": "FTL.TXT",
+          "source_archive_member": "mingw-w64-freetype/freetype-2.15.0.tar.xz",
+          "notice_member": "freetype-2.15.0/docs/FTL.TXT",
+          "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f"
+        },
+        {
+          "file": "GPLv2.TXT",
+          "source_archive_member": "mingw-w64-freetype/freetype-2.15.0.tar.xz",
+          "notice_member": "freetype-2.15.0/docs/GPLv2.TXT",
+          "sha256": "c4120c6752c910c299e3bd9cb3a46ff262c268303ca2069b61f92f10a5656c18"
+        }
+      ]
+    },
+    "mingw-w64-gettext@1.0-2": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-gettext-1.0-2.src.tar.zst",
+      "sha256": "e4a6f83ff683db86611d31aeca2f5299c2faf28ad2ca6ff35ceb6a3e8e2c5a67",
+      "signature_sha256": "e3c1429cc3424c4ca1e9c2cabff8d9c73ee79c0f3b7d5713b77e8e21a68ea8f1",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "5b6958431702aae36009cdb34ba0e309e396411779ffab651821a3c0a68e58b8",
+      "srcinfo_sha256": "7d777ee69b11006f55098f39144897aaa4c38fe14ae3ed0a2e444ce2c15768d1"
+    },
+    "mingw-w64-giflib@6.1.3-2": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-giflib-6.1.3-2.src.tar.zst",
+      "sha256": "6f19c21bacf6b7b9186ebca709dfb940844d2f73e39a940b794941190d0592e0",
+      "signature_sha256": "b238a2a1f5ed6ef3fc2ee5b3c937faaac1f1afca2c6d08fb31c2a5e73ed7a104",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "3426ba2026187ffe5fead694341ca01f326c20c7196920d74998f7d97692c9a5",
+      "srcinfo_sha256": "bfcdab89a69009f502e66a1e5cd3a62185b6b3160934625531596a8bc0b8941a",
+      "source_notices": [
+        {
+          "file": "COPYING",
+          "source_archive_member": "mingw-w64-giflib/giflib-6.1.3.tar.gz",
+          "notice_member": "giflib-6.1.3/COPYING",
+          "sha256": "ed5d90cb4a041bddad679470a071302ab05ae5d0ec2cf8f9c97ad7b2708751e6"
+        }
+      ]
+    },
+    "mingw-w64-glib2@2.90.3-2": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-glib2-2.90.3-2.src.tar.zst",
+      "sha256": "d9883f22598ed0732ab05ee57dc9600fc70e191c69dce3ff0b7e96bb5ad35539",
+      "signature_sha256": "aad2e316e71b8fa50c8c91bf9451b7ed6ea57b5cbc481818fd36b0dc005c2af5",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "c1a9535f148be92e85b225891e82678b8bd3d14e0d775d0b1f8157e9ef4d39b2",
+      "srcinfo_sha256": "a9a893c80abc2323c3a7d6acddb51bce4861e691fcb670f9a68ed2940388a486"
+    },
+    "mingw-w64-graphite2@1.3.15-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-graphite2-1.3.15-1.src.tar.zst",
+      "sha256": "eb76ce274c68ea6bad0883144c21e44a803ec94fed9dc0f6584feb0a8415a1d6",
+      "signature_sha256": "e90d1ad525400918fbe5956243071f70d1ecda382778f9b9a3fed1669cff9a86",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "2fd68eeb0a96760c64f203506004dd0485fc588bdc0fb83684665821493df6d5",
+      "srcinfo_sha256": "8e1eb9259a4e90bf868a280a86295ca643c15f682faad0abec7393ed95b70d2a"
+    },
+    "mingw-w64-harfbuzz@15.2.0-4": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-harfbuzz-15.2.0-4.src.tar.zst",
+      "sha256": "0a218a780af1185d40d38c295d78b359523e00eaaf4046bea43cd17749bcf71e",
+      "signature_sha256": "1619768fa6599b984db26fa6ddbe9d6c9dc887fdf4fc020f5cae122c0f57c88a",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "56e017e39d45d05a94c798a0af1b96aa7227461140d28b27c07318f21cd8a9ac",
+      "srcinfo_sha256": "817ec925c15560177f4ef305f99b8a03828f89cddfaca3bbc182f7cfdcc248a7"
+    },
+    "mingw-w64-jbigkit@2.2-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-jbigkit-2.2-1.src.tar.zst",
+      "sha256": "e178cb1bc49ff50d9a8d4040b61f9a4784baf0b25618e8a3a03c09b83f42c0cb",
+      "signature_sha256": "a834c50d8599c737aecddb51a928817079c66f050807d656a44f726cacaa8948",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "6485f76018dcae6690786e878697589202f33cdd1b943556a2e22cd9a40ae78a",
+      "srcinfo_sha256": "fa10deadc7ae4388577bd86594de263c701981a979cfcd8ada77dca401a4a1bd"
+    },
+    "mingw-w64-lcms2@2.20-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-lcms2-2.20-1.src.tar.zst",
+      "sha256": "bd64f180388f8389be37b6c1191b8f8d4d624affed963fc453c0fe2a3700d942",
+      "signature_sha256": "d6b7b6454dcb044cefffde12ed374e0dfc9b3a8276e33f66512959bfd6c868db",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "101135dac9425ec5269f1c678234deb233acc16fdf24257579ed40bb2cd012c4",
+      "srcinfo_sha256": "6786618a0f452c16ef969251ee785a0d0d53bb413fd96311a3d28971528f428a"
+    },
+    "mingw-w64-leptonica@1.87.0-2": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-leptonica-1.87.0-2.src.tar.zst",
+      "sha256": "875615bd46b0a922d91a2fb15ebc049d90f4ecdc6ba4e7a9dc2c2fb07301d85f",
+      "signature_sha256": "c39cad444dba95e8d3ff3e3bbb76e5ccc6a3d576524b6840144d8ddcbfb722d5",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "bf2d819a13c731c4aca389ffb9c4a259860e742db78f54cc6c359c9b115b82f3",
+      "srcinfo_sha256": "3d3cae1ee0625ecfb0a2dfe8c353dc7f8cfa0ae256670cbcfd96c1b686317dc5"
+    },
+    "mingw-w64-lerc@4.3.1-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-lerc-4.3.1-1.src.tar.zst",
+      "sha256": "b85a1351c54c9611e7ffe437ea5bd89e103f35335759b56f8eda4d72cadc1796",
+      "signature_sha256": "a186adbb3742e3466492037e7afa37f544aa5391ca209cc6f7b3df003fef8dea",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "dcbcf856ea4674b5162772c8d94122e54a54131ec4f261c7566e86fd072f3944",
+      "srcinfo_sha256": "f71f93ec1ed6db6deeefb13f3b08529059e9d498d0a70870dc2703f54d058249"
+    },
+    "mingw-w64-libarchive@3.8.12-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libarchive-3.8.12-1.src.tar.zst",
+      "sha256": "ff983a967c459b2d1e1ccf8197e433817dca43ba4b8a432506289fbee5a26083",
+      "signature_sha256": "fab8ea15c8a6ecc40cd9e00241890095c1fea3948846eb775fedb9e5855dee38",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "3c2912d37b34522c721f3c87ea2fef7cc966bb6822d0f1a0e341b6d1c40fbf59",
+      "srcinfo_sha256": "cebb501df330107a1e96bee88ce2219daf1845a58bdaffb61f92fe73acac7162"
+    },
+    "mingw-w64-libb2@0.98.1-3": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libb2-0.98.1-3.src.tar.zst",
+      "sha256": "2069710882bfe0b70872b32c558af9895a37f742a11e0cb15f80dd7eedaf5717",
+      "signature_sha256": "832c20497ee43de732b58b85e2282bf4ebd21121a915fd10c411ca62de64ae6a",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "4fac8e4a8ec613dd5039cfc220f501922764f4832364e77ba901ef19c81bc3f5",
+      "srcinfo_sha256": "d695bae10dcd92f3a52630dd5a9fc62aff9c7281fa4e54b7a3e972c18b00f57b"
+    },
+    "mingw-w64-libc++@23.1.8-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libc++-23.1.8-1.src.tar.zst",
+      "sha256": "68ce74341cbb90a8b494ea9cf24cb4e714e962edbe00c1389c7488dd04a387dd",
+      "signature_sha256": "13d7fcb7683c5e3f00b927a998bd76762207e89b1121fbdb1af0de3b6e365988",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "1fa4505f9121a2b3df8d6ceff185e044d79e3a3e9774f04142d325a547940bfb",
+      "srcinfo_sha256": "e0633cafdf6539bf69337a45b8325f820c08479605295746c3309ded2b1b489a"
+    },
+    "mingw-w64-libdeflate@1.27-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libdeflate-1.27-1.src.tar.zst",
+      "sha256": "e876e2f3e00b852e4516db6cf7f83c8c314de98c55c8d90c9d449bbdf35a1912",
+      "signature_sha256": "7093520637108c7f976bd774445c132d17a54fe7c4b7dec620730bbe83bf694a",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "920285ccfa5cbb4f1a7f695abd5ab10be3e53a2fb36b64bc09b92d94d9a44449",
+      "srcinfo_sha256": "954a90f4e17953213019a1a750416a07f2be1a7ce800c06411edfa51943b09e4"
+    },
+    "mingw-w64-libiconv@1.19.1-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libiconv-1.19.1-1.src.tar.zst",
+      "sha256": "ed46bb1b524ad9bd9d843091bf7b18ab23e5cd21fef6de743c8c943bdc11dabe",
+      "signature_sha256": "094a812672283d4ae7dcf8a5256ec3510d7410233749510f17d4f336b70111c7",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "f3956b46a5197680575f1da66209e9ccec78942a7bf6aea736d015706c5a33f1",
+      "srcinfo_sha256": "b63a0ad7a0605026fab61d954cfb24b0561d4bc32fb12b5866019511356ed085"
+    },
+    "mingw-w64-libidn2@2.3.8-5": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst",
+      "sha256": "0d8c964fc0a203bd982070c736e0fad9ca53db409c95e215b907f8a384d2e3ec",
+      "signature_sha256": "4c12f61469611c18c11340e96f68c8f8118204ebc737e5aae8dd2bc3d132f040",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "a2a5971e1ea9ac243e64e42a984e4ad5218dd24f5256af91000e6a6e8766b412",
+      "srcinfo_sha256": "04b67d7568e54ecda847ea2d53fa24f4445ab363ec0227686e764c0bf130fe29",
+      "source_notices": [
+        {
+          "file": "COPYING",
+          "source_archive_member": "mingw-w64-libidn2/libidn2-2.3.8.tar.gz",
+          "notice_member": "libidn2-2.3.8/COPYING",
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+        },
+        {
+          "file": "COPYING.LESSERv3",
+          "source_archive_member": "mingw-w64-libidn2/libidn2-2.3.8.tar.gz",
+          "notice_member": "libidn2-2.3.8/COPYING.LESSERv3",
+          "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
+        },
+        {
+          "file": "COPYING.unicode",
+          "source_archive_member": "mingw-w64-libidn2/libidn2-2.3.8.tar.gz",
+          "notice_member": "libidn2-2.3.8/COPYING.unicode",
+          "sha256": "01d621eef165cf4d3d3dbb737aa0699178d94c6f18cf87e9dde6db3ca7790f46"
+        },
+        {
+          "file": "COPYINGv2",
+          "source_archive_member": "mingw-w64-libidn2/libidn2-2.3.8.tar.gz",
+          "notice_member": "libidn2-2.3.8/COPYINGv2",
+          "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+        }
+      ]
+    },
+    "mingw-w64-libjpeg-turbo@3.2.2-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libjpeg-turbo-3.2.2-1.src.tar.zst",
+      "sha256": "b2726e49b7dec8a57767b13e1e2787d97097ff1a86bb0f2cf67b0bc2542f6c3a",
+      "signature_sha256": "33cde5d6f60e6cddf8ed718c35d2e1dc3498a0e8ba5ca1fe8942cd6804482e76",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "c194edfa9e4ddd5bf23284a68b3c6a90ac27994a4416589d6d1f26a95cd52c75",
+      "srcinfo_sha256": "08da68107db4ba93e110c1502d501415793672e486117f74e87b18c9d7f270fa"
+    },
+    "mingw-w64-libpng@1.6.59-2": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libpng-1.6.59-2.src.tar.zst",
+      "sha256": "7f7c029d119427fe7b36be8a79228f831062bedadee1f49c9e0919fe6d7a459a",
+      "signature_sha256": "785b0a5516d5bbc4a382dfb9b860793785169beafa490a2c354278a9648436f2",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "2c0415f59ed2f7b8e9430e253fa54965a041d88e73e1062c051b87d3add4b89d",
+      "srcinfo_sha256": "4a671105bb52b796de2f7eee7b73a3f0269381c521916479125f65603dee8159"
+    },
+    "mingw-w64-libpsl@0.23.3-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libpsl-0.23.3-1.src.tar.zst",
+      "sha256": "be6c1c3e87945fbd2b2cc0df57a00410540fb2cea435968c82b67fa2ccc7b528",
+      "signature_sha256": "69f5f28f7ee01965e472d0ad9ee49a586585590b4e7201e0de4e62a809606964",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "c84c22ca97a04d0cb12cb2abfa02c686096eff33092b5fa0db1e026940aa0b1f",
+      "srcinfo_sha256": "2c4448b4d5470c45ffb44f894a9612c2949f5045c1abdcb02ba53b4985802272"
+    },
+    "mingw-w64-librevenge@0.0.7-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-librevenge-0.0.7-1.src.tar.zst",
+      "sha256": "427f4e22eeed6801603e96f18daa1016188d3d4d2c814a8d4f7c1ae77ef9ec9a",
+      "signature_sha256": "6ebb1a828b000a0b6a57b98a02e13836e29d949ad4f7f0e7d4b1f2d5eda17a75",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "1061848c3df249d4592bc5df9a39aeb755da4e38cd9c0a15b5d4fa7b8d7c0c17",
+      "srcinfo_sha256": "3cbeed56785b47d052c21b62bb89892e8fd6636155292e084d2c651b92a6ce8d"
+    },
+    "mingw-w64-libssh2@1.11.1-4": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libssh2-1.11.1-4.src.tar.zst",
+      "sha256": "454e838ede47a28229f32ec41f0a95ad39c328b4a1ca4ddd9af418a2200652c7",
+      "signature_sha256": "b41765b4dc5cec329580b5969563df6b5df0356fff835b64f5c8feaae85e490c",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "9beecbdb804a28168bf1adf0e3960a39f97eaa30ea88b6ff4c920002b65e1d85",
+      "srcinfo_sha256": "103d2c3042d7a44c6c4491b8f51dc3a640fbe6bf92b1c0b4114fd5eb79d406c7"
+    },
+    "mingw-w64-libtiff@4.7.2-3": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libtiff-4.7.2-3.src.tar.zst",
+      "sha256": "8ecffd4f68b773c3e7569855688f55568de3314b76ce8642f622ecd4f5aa68d5",
+      "signature_sha256": "98028962359ceb97a731fb7e2ddbe84c3c8afcb934928b50b4e46dfadd2d9e1b",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "c79386c30716f062b2a83be55c948069f64cd77af3a9e96ae8609951cd8b2b93",
+      "srcinfo_sha256": "4217ac3b6871ae9eccea5ea8f5631af69fe194dd867e567e33b93e8b5735e690"
+    },
+    "mingw-w64-libunistring@1.5-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libunistring-1.5-1.src.tar.zst",
+      "sha256": "fb3b29814966cc85ae2e44a4e66f59336d38fa597f3262de960d20e3984756ea",
+      "signature_sha256": "8487b75bc3ec5ec99f9604c9815a8f2fdf95a3ea9f6a2df08e0ffb80d2b0427c",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "598f522f357f09a77bc16fd6bf570be005ae0152a40d006b71c622c26081a400",
+      "srcinfo_sha256": "689d40fef991df8e5f0a59e9ed6a14b283c8942bcc9f321d43a2cbb986a07072"
+    },
+    "mingw-w64-libwebp@1.6.0-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libwebp-1.6.0-1.src.tar.zst",
+      "sha256": "c8c63f98e018a7595d22e8a3e65b7caf83345fed666866a6e67d153b16f48141",
+      "signature_sha256": "61a1eb7a20de139db5c25f4cd5b2ce59173f2765ec64f1d4a0579f6fbad3d453",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "d15596f0825cbace1453462ab406b1d1ec6ac12be21d1d5655a17c22656318e1",
+      "srcinfo_sha256": "05e7e36f6a1a8f203d74ef05b7e0d9a0e9df4c53494b7b907e99229b569a51af"
+    },
+    "mingw-w64-libwpd@0.10.3-3": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libwpd-0.10.3-3.src.tar.zst",
+      "sha256": "e0deac916cbb6502bc34899f5df97395616bc528463ea7204a220da353dc51d7",
+      "signature_sha256": "1f00c95539a94896357b600c36d6781ad6bd39281f77e221e8cc636efd54e39f",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "0f8dc92341615ccaa8054f370f92eee4f48a6d47974b1ab00b0c4a7e0e2cc863",
+      "srcinfo_sha256": "5adee9774b044fc5a238c2e266ecc7164f80c67a05f97cfaf47c943b3744758a"
+    },
+    "mingw-w64-llvm-openmp@23.1.8-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-llvm-openmp-23.1.8-1.src.tar.zst",
+      "sha256": "670376e387aa5befe755cb067b7d34f904527e76b1c645f2dc3072f6dfeb7f2c",
+      "signature_sha256": "64bf57a5567dce3aae0f00651bc775b960ac2d5cfbb7cea8e3749a2deaf84104",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "0f89110d4647a73e0a6af7181b875f9d2017d231f864ae88b65e7adc9e9b3bac",
+      "srcinfo_sha256": "a1e06d3e92a606cd5a941338cf2aeb6ba1c7e1d1e0f518e45b638eab0f5e15f1"
+    },
+    "mingw-w64-lz4@1.12.0-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-lz4-1.12.0-1.src.tar.zst",
+      "sha256": "a51ee6148df0532041a1897a7a061a6499e42e2b004b942176a19753cced49ab",
+      "signature_sha256": "ab3b0a36d619e8a7216e9e86918d0b107c6b4686f6e0fe988a809a9a9accd20d",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "c49a0c2881f7df1d67eb8b99618b14b5423f93c4ad11e1042f96c43fa8e745e8",
+      "srcinfo_sha256": "926eb43b8ed73a8c844a722d6b55ac40df46280e62672aabf869a347057eeb9f"
+    },
+    "mingw-w64-nghttp2@1.72.0-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-nghttp2-1.72.0-1.src.tar.zst",
+      "sha256": "c4003f14ed13298499752f8ddee4aedf4aae2b8fcc65e709e4a7963def550a29",
+      "signature_sha256": "ea3247fc70c12b7b7f60ec94026d457f42c1ec691e13dde6ce503389495d72e0",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "96395661174022be53f184d2d100efbb8b641ea96be52038e48bf1b29d77eb5f",
+      "srcinfo_sha256": "9486a32abb2640ffe94841f1bc81cec96b6a9e9970be23ec1dd52c31971598a1"
+    },
+    "mingw-w64-nghttp3@1.20.0-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-nghttp3-1.20.0-1.src.tar.zst",
+      "sha256": "0c11dd36170935b4fce5ef98f8e668235f0e30c9efdd45b5e59df2db1d0a50df",
+      "signature_sha256": "1643f07a5e9cd1f7067c773dc95f6ae4d5098347fcdb25f5d2bb5be5bbf338ba",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "466fe57a3a9775fd384b723b85e68e5284ef3a7e0a097682c2f04617959ec79a",
+      "srcinfo_sha256": "20ee0a05bf160cd80d3f8e582ed0e590918c4cc23af212b4213b1fc6ff15fe35"
+    },
+    "mingw-w64-ngtcp2@1.27.1-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-ngtcp2-1.27.1-1.src.tar.zst",
+      "sha256": "ba4bc1e76d1e663a9da6f1b9daeb9aa709b046d083d53646aef0e4759e29a975",
+      "signature_sha256": "34baf9c91fba21984569432e6b9bc6eb1cffeccefbfec0e7741f2db7f0be98fc",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "35574d5b8b7c71969da88ea36a7e03d49abdc6b8fc619797f5302cf1457bca61",
+      "srcinfo_sha256": "96b3bcaedd7b7349de4f23dd977374762079edd538d05e8b760dd16303712823"
+    },
+    "mingw-w64-nspr@4.41-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-nspr-4.41-1.src.tar.zst",
+      "sha256": "d38fbac0b27414840cd86d8f693a3798faa13d843a6c1cb044d29988ce832344",
+      "signature_sha256": "a8e6c08888d052d37c44eef9f4ca96d04e3de0f3f9e1400357e79ec4760966dd",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "740e9bd15a3f6b2649fb7e85696d5931dc08f509eff3ac5a5be024c52c69710b",
+      "srcinfo_sha256": "50f6669df627d3b1e949ad4816398d4fb9dcddc4a8d39dbaab6775ea0c6c8a15"
+    },
+    "mingw-w64-nss@3.135-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-nss-3.135-1.src.tar.zst",
+      "sha256": "bca62e892b405ddb13588fa78703437c973d877681cdd2d67011a6963d853494",
+      "signature_sha256": "0ae94b9026f1fc980bc624e997ceea81d56d1af45b9550b95c5316a62972c44f",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "fb2f25b39e77d62f46b98b722b86f06ca53d85df58799078507c1f7dc9be0fd0",
+      "srcinfo_sha256": "7b64e61e74adca000fe37a61acd5f28fbf433e0eb722d40391c5b156bce86f5f"
+    },
+    "mingw-w64-openjpeg2@2.5.4-2": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-openjpeg2-2.5.4-2.src.tar.zst",
+      "sha256": "88be024421b79a557ea9cc94932806f5daddcae5d917895d81ac974df7f38b24",
+      "signature_sha256": "3433d82b9d76ea74301f0c3c76e5be8bb58bf8a72b4f71a35c8038948d187e5e",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "8901865f116d6eaa71bb2ff14dcaaa9a301185fd5cf62408d73dcfd2901c8334",
+      "srcinfo_sha256": "1932d8912fd881593ca96d761087c62a00be9ad8471fe55f15d9dd84c38d2367"
+    },
+    "mingw-w64-openssl@4.1.1-3": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-openssl-4.1.1-3.src.tar.zst",
+      "sha256": "cdbbfa5700321b894940e6c1c6f7d4012fa872f180b8b12cf18bbeaec595d366",
+      "signature_sha256": "784310a489373cca2ba49028febe1a3863b37c80cc5a2a2cbd8a69d6ebd1d3e9",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "9240cebd0b4638f8969df2f63cc377c0e5a373e87ca01ea8a40f381d4d407c08",
+      "srcinfo_sha256": "dd8409a0f4924c2e3e0da0bb8341bc71ce6b22eea6d1c447219e7dd58963f294"
+    },
+    "mingw-w64-pcre2@10.50-2": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-pcre2-10.50-2.src.tar.zst",
+      "sha256": "b0f7d8e35e348dae41eca74ac31b98cf68eac55393c594ed1cd812710d57d9cc",
+      "signature_sha256": "c593d586741fff40a65d71867c71b0db3dc99f28cf509b9a4356193e0c74efa9",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "c0ee6a9f5043c7c0ca64f679b48e2aefc3eb2372ec74814ce157228ddee112f1",
+      "srcinfo_sha256": "e85aaaf9561b38eba3a89e692fadc630afa647e7decfaf03ff53609fa69c63ff"
+    },
+    "mingw-w64-poppler@26.12.0-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-poppler-26.12.0-1.src.tar.zst",
+      "sha256": "a892006429359c7ef7d7f18acad12ccdc9be7bb1a00f2dabff7b75d60a345e60",
+      "signature_sha256": "9cec8911bb6e173d1be63fee12f461ef52ee0f5930fb1f4e9759117e8c8ccc0b",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "eb0574ec5116bcaa8e9df04fed08652101fa62e7bc9a18f79530f28232f97caa",
+      "srcinfo_sha256": "c753811bdaef6d98d826f83adbec4a591f862d79b3281aff2bf8fd785498e3ea"
+    },
+    "mingw-w64-poppler-data@0.4.12-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-poppler-data-0.4.12-1.src.tar.zst",
+      "sha256": "418ee35f92307e4b9b1ae22249bdc4173ed301e4e758813a06ee654b17a9c2cb",
+      "signature_sha256": "31ea3aa77ec2bc9ed664379149a2d1f0ecd20770723b8db0c5f7afd01051b863",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "87a6bcc1298c9348822c4b5e15f94d5d8f1597e2605186b8ccc6596acf5be7d8",
+      "srcinfo_sha256": "3bfd047a95d1b3ab6095d2dc738cc094f1a8349690557d92ad8bc59c24e4391d"
+    },
+    "mingw-w64-sqlite@3.55.0-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-sqlite-3.55.0-1.src.tar.zst",
+      "sha256": "4a88ccc00ab8c15f9c0324a46077f66b0ed004efc131ed340c617c95ba0720c8",
+      "signature_sha256": "c8704c43b7d989caca56b0b29279abe4f608c6a55d06be130e14175a35a40135",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "b53f8bde92151b905d8e7ee5ca86a9d0e6f99a967d0e4b14d0a2399855768c52",
+      "srcinfo_sha256": "df00148ad726025b503dc3bcc0a2dee29d30d9ca9fd11bde90b161d90df3c783"
+    },
+    "mingw-w64-tesseract-data@4.1.0-3": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-tesseract-data-4.1.0-3.src.tar.zst",
+      "sha256": "cc8c69d2b25b2909093dc4697ba50c4feed4f17088c3f5b0999c869c1e9ff0b4",
+      "signature_sha256": "5eb3ee57b641c7543f50fcb5e1103615003ad0b208278a933d543da3c34b6018",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "45364f433c95a9ed49a3cf26dc9137d2040a36a4e75e4e9a58ef8f3200442234",
+      "srcinfo_sha256": "cfeee89bf394dfbfff275094df4bc3b4148f220c6ef7d5cbbe5d04e5858cfb8d",
+      "source_notices": [
+        {
+          "file": "LICENSE",
+          "source_archive_member": "mingw-w64-tesseract-data/tesseract-data-4.1.0.tar.gz",
+          "notice_member": "tessdata_fast-4.1.0/LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ]
+    },
+    "mingw-w64-tesseract-ocr@5.5.6-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-tesseract-ocr-5.5.6-1.src.tar.zst",
+      "sha256": "16a7ce93fcf9d88a3c252c2bcd394348d44b581de3fb672a0424c4c7fc379387",
+      "signature_sha256": "3f8dcffd33b527e6c18a2b484346eafc66429fce3fb585258a1d56f7cbbc7cc8",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "1eff624f6ffdeedac34f8dc99e85ced29a1c1ec62131b98f9a49aacab9b56083",
+      "srcinfo_sha256": "7aee71b2742a6257fb3410206fd36a185dfae940bf12fcf054807bbbbb2b27b3"
+    },
+    "mingw-w64-xz@5.8.5-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-xz-5.8.5-1.src.tar.zst",
+      "sha256": "6282f600288c6bcc476881abe892b47f3f8a5b17bec0f78eef4e17978a4935bc",
+      "signature_sha256": "7f6913b3adcaa0a931925e1e7817e2560bdc6321c055d67eddf2e3e48914bf31",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "3c47b4b982a93b49a1e3cf24e1e52da110a79375c5217a1bef1bd5607f09fc46",
+      "srcinfo_sha256": "2852fe31400d1de1ffcab38477e55b96d20bee251701c96bfeff092c8c39d89d"
+    },
+    "mingw-w64-zlib@1.4-4": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-zlib-1.4-4.src.tar.zst",
+      "sha256": "c5ea9715e45d442e15feed5b0f87af6436cc2927bb4037bdfb0b344f2470d3ed",
+      "signature_sha256": "ef43bf1cd3a3951d9db524e75f789d24ca1dd79c2bd1c651cc6fee794c4958be",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "4abe847534e67066cefafd897aac178f81c2e6a1609e7d6288b922d02b069420",
+      "srcinfo_sha256": "8c112f6a8085d7fbe9cb717271855dffd64650ffe94222185d276c3fa399dd26"
+    },
+    "mingw-w64-zstd@1.6.0-1": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-zstd-1.6.0-1.src.tar.zst",
+      "sha256": "cbb7c46ed61864321b58e272f7330d8c9926d19697d79398d24c91c05e8d459d",
+      "signature_sha256": "a65e0cebddad26d288716dd0521776f11fc844aeca72d5bed98a0b6036c23918",
+      "signer": "5F944B027F7FE2091985AA2EFA11531AA0AA7F57",
+      "pkgbuild_sha256": "9558d19c21bf65bf624ace7b16dae56dbbbef8c48cc08ce973753491d9f9a7ab",
+      "srcinfo_sha256": "1878189d4dda898ec1ff1389e0ef9a8c562146cac5ad0c76b8e6471c80d4465e"
+    }
+  },
+  "nested_notices": {
+    "cpython": [
+      {
+        "file": "LICENSE-bzip2-1.0.8.txt",
+        "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3",
+        "source": {
+          "url": "https://codeload.github.com/python/cpython-source-deps/zip/bzip2-1.0.8",
+          "sha256": "12c17d15f99e27235529574a722fb484a4e8fdf2427cef53b1b68bdf07e404a9"
+        },
+        "source_member": "cpython-source-deps-bzip2-1.0.8/LICENSE"
+      },
+      {
+        "file": "LICENSE-libffi-3.4.4.txt",
+        "sha256": "2c9c2acb9743e6b007b91350475308aee44691d96aa20eacef8e199988c8c388",
+        "source": {
+          "url": "https://codeload.github.com/python/cpython-source-deps/zip/libffi-3.4.4",
+          "sha256": "952ebc3eefca445c2a8620d93122fee40993698014843d52a978d81c2889a024"
+        },
+        "source_member": "cpython-source-deps-libffi-3.4.4/LICENSE"
+      },
+      {
+        "file": "LICENSE-openssl-3.0.13.txt",
+        "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+        "source": {
+          "url": "https://codeload.github.com/python/cpython-source-deps/zip/openssl-3.0.13",
+          "sha256": "a4c2857f0c1bef13a85cb1c56bd84b7297708899cc0b696490958696665c3098"
+        },
+        "source_member": "cpython-source-deps-openssl-3.0.13/LICENSE.txt"
+      },
+      {
+        "file": "LICENSE-xz-5.2.5-GPLv2.txt",
+        "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+        "source": {
+          "url": "https://codeload.github.com/python/cpython-source-deps/zip/xz-5.2.5",
+          "sha256": "6a4389cc05143beb2679b1299cecee71b02baa55e70f68a88b44dc01ad495424"
+        },
+        "source_member": "cpython-source-deps-xz-5.2.5/COPYING.GPLv2"
+      },
+      {
+        "file": "LICENSE-xz-5.2.5-GPLv3.txt",
+        "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+        "source": {
+          "url": "https://codeload.github.com/python/cpython-source-deps/zip/xz-5.2.5",
+          "sha256": "6a4389cc05143beb2679b1299cecee71b02baa55e70f68a88b44dc01ad495424"
+        },
+        "source_member": "cpython-source-deps-xz-5.2.5/COPYING.GPLv3"
+      },
+      {
+        "file": "LICENSE-xz-5.2.5-LGPLv2.1.txt",
+        "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
+        "source": {
+          "url": "https://codeload.github.com/python/cpython-source-deps/zip/xz-5.2.5",
+          "sha256": "6a4389cc05143beb2679b1299cecee71b02baa55e70f68a88b44dc01ad495424"
+        },
+        "source_member": "cpython-source-deps-xz-5.2.5/COPYING.LGPLv2.1"
+      },
+      {
+        "file": "LICENSE-xz-5.2.5.txt",
+        "sha256": "bcb02973ef6e87ea73d331b3a80df7748407f17efdb784b61b47e0e610d3bb5c",
+        "source": {
+          "url": "https://codeload.github.com/python/cpython-source-deps/zip/xz-5.2.5",
+          "sha256": "6a4389cc05143beb2679b1299cecee71b02baa55e70f68a88b44dc01ad495424"
+        },
+        "source_member": "cpython-source-deps-xz-5.2.5/COPYING"
+      },
+      {
+        "file": "LICENSE-zlib-1.3.1.txt",
+        "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243",
+        "source": {
+          "url": "https://codeload.github.com/python/cpython-source-deps/zip/zlib-1.3.1",
+          "sha256": "a8f166f0f819ff084042554f39d763c41de5f19f8e9cdc68bc3e7f373cfba036"
+        },
+        "source_member": "cpython-source-deps-zlib-1.3.1/LICENSE"
+      },
+      {
+        "file": "NOTICE-sqlite-3.45.1.0.txt",
+        "sha256": "ad89cf5f9a0ca133418eae187ae954f2805fd3261aa00716642ed93fc7f3892d",
+        "source_member": "cpython-source-deps-sqlite-3.45.1.0/sqlite3.c",
+        "source": {
+          "url": "https://codeload.github.com/python/cpython-source-deps/zip/sqlite-3.45.1.0",
+          "sha256": "c8597e0744f5a2ca67242ce22e56462ea6968ce3a2db542fd3bee49f66315f9a"
+        }
+      }
+    ],
+    "llvm-mingw-runtime": [
+      {
+        "file": "COPYING-MinGW-w64-runtime.txt",
+        "sha256": "1db8da07b436c68833c0673ffee3d9fcb2526047f3820b81661865dfedc79a1f",
+        "source": {
+          "url": "https://codeload.github.com/mingw-w64/mingw-w64/tar.gz/6bbf64ca2c67b4571e8bd46024f6cdfe2f9c4875",
+          "sha256": "923b77197fc91a1e16eac5130d64fb205af626bc55e469b0038cfca4b7662e04"
+        },
+        "source_member": "mingw-w64-6bbf64ca2c67b4571e8bd46024f6cdfe2f9c4875/COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt"
+      },
+      {
+        "file": "COPYING-MinGW-w64.txt",
+        "sha256": "f38e6194bd3bfa1b654f118e5acefe0aead437bbe669eee43957ccc65a7127f1",
+        "source": {
+          "url": "https://codeload.github.com/mingw-w64/mingw-w64/tar.gz/6bbf64ca2c67b4571e8bd46024f6cdfe2f9c4875",
+          "sha256": "923b77197fc91a1e16eac5130d64fb205af626bc55e469b0038cfca4b7662e04"
+        },
+        "source_member": "mingw-w64-6bbf64ca2c67b4571e8bd46024f6cdfe2f9c4875/COPYING.MinGW-w64/COPYING.MinGW-w64.txt"
+      }
+    ],
+    "lxml": [
+      {
+        "file": "COPYING-LGPL-2.1.txt",
+        "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95",
+        "source": {
+          "url": "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.tar.gz",
+          "sha256": "88dd96a8c0464eca144fc791ae60cd31cd8ee78321e67397e25fc095c4a19aa6"
+        },
+        "source_member": "libiconv-1.19/COPYING.LIB"
+      },
+      {
+        "file": "LICENSE-libxml2-2.11.9.txt",
+        "sha256": "c5c63674f8a83c4d2e385d96d1c670a03cb871ba2927755467017317878574bd",
+        "source": {
+          "url": "https://download.gnome.org/sources/libxml2/2.11/libxml2-2.11.9.tar.xz",
+          "sha256": "780157a1efdb57188ec474dca87acaee67a3a839c2525b2214d318228451809f"
+        },
+        "source_member": "libxml2-2.11.9/Copyright"
+      },
+      {
+        "file": "LICENSE-libxslt-1.1.45.txt",
+        "sha256": "7e48e290b6bfccc2ec1b297023a1d77f2fd87417f71fbb9f50aabef40a851819",
+        "source": {
+          "url": "https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.tar.xz",
+          "sha256": "9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e"
+        },
+        "source_member": "libxslt-1.1.45/Copyright"
+      },
+      {
+        "file": "LICENSE-zlib-1.4.txt",
+        "sha256": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2",
+        "source": {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-zlib-1.4-4.src.tar.zst",
+          "sha256": "c5ea9715e45d442e15feed5b0f87af6436cc2927bb4037bdfb0b344f2470d3ed"
+        },
+        "source_member": "mingw-w64-zlib/zlib-1.4.tar.xz!zlib-1.4/LICENSE"
+      }
+    ],
+    "pillow": [
+      {
+        "file": "LICENSE-dav1d-1.5.3-PATENTS.txt",
+        "sha256": "335eca574598bf4ca181b12f708d6669e5a5e78c8e1513e5b35fa1f03901484b",
+        "source": {
+          "url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.3/dav1d-1.5.3.tar.xz",
+          "sha256": "732010aa5ef461fa93355ed2c6c5fedb48ddc4b74e697eaabe8907eaeb943011"
+        },
+        "source_member": "dav1d-1.5.3/doc/PATENTS"
+      },
+      {
+        "file": "LICENSE-dav1d-1.5.3.txt",
+        "sha256": "dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5",
+        "source": {
+          "url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.3/dav1d-1.5.3.tar.xz",
+          "sha256": "732010aa5ef461fa93355ed2c6c5fedb48ddc4b74e697eaabe8907eaeb943011"
+        },
+        "source_member": "dav1d-1.5.3/COPYING"
+      },
+      {
+        "file": "LICENSE-freetype-2.14.3.txt",
+        "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f",
+        "source": {
+          "url": "https://download.savannah.gnu.org/releases/freetype/freetype-2.14.3.tar.xz",
+          "sha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f"
+        },
+        "source_member": "freetype-2.14.3/docs/FTL.TXT"
+      },
+      {
+        "file": "LICENSE-harfbuzz-14.5.0.txt",
+        "sha256": "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64",
+        "source": {
+          "url": "https://github.com/harfbuzz/harfbuzz/releases/download/14.5.0/harfbuzz-14.5.0.tar.xz",
+          "sha256": "b7132e148358a45185c9feafd049dbaf243649d3c44414b3534d9c95d18592b9"
+        },
+        "source_member": "harfbuzz-14.5.0/COPYING"
+      },
+      {
+        "file": "LICENSE-lcms2-2.19.1.txt",
+        "sha256": "6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31",
+        "source": {
+          "url": "https://github.com/mm2/Little-CMS/releases/download/lcms2.19.1/lcms2-2.19.1.tar.gz",
+          "sha256": "bfc54f7bab59fbc921012014a8032e4cba4abd46db47d46b76416a8c0b2815c8"
+        },
+        "source_member": "lcms2-2.19.1/LICENSE"
+      },
+      {
+        "file": "LICENSE-libaom-3.14.1-PATENTS.txt",
+        "sha256": "661fb8e504744e95587b556b94a58343448300606a41bea8c7a9b97125696e61",
+        "source": {
+          "url": "https://storage.googleapis.com/aom-releases/libaom-3.14.1.tar.gz",
+          "sha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5"
+        },
+        "source_member": "libaom-3.14.1/PATENTS"
+      },
+      {
+        "file": "LICENSE-libaom-3.14.1.txt",
+        "sha256": "4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2",
+        "source": {
+          "url": "https://storage.googleapis.com/aom-releases/libaom-3.14.1.tar.gz",
+          "sha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5"
+        },
+        "source_member": "libaom-3.14.1/LICENSE"
+      },
+      {
+        "file": "LICENSE-libavif-1.4.2.txt",
+        "sha256": "165abf92cc04b39e80d29cadea7a6a7e8fddf59407d4ad2616507a7ebe8216f9",
+        "source": {
+          "url": "https://codeload.github.com/AOMediaCodec/libavif/tar.gz/refs/tags/v1.4.2",
+          "sha256": "2b645287340ba5a631d268b551dc2d72bd73ac33335962dd36dcdb6d8366921d"
+        },
+        "source_member": "libavif-1.4.2/LICENSE"
+      },
+      {
+        "file": "LICENSE-libjpeg-turbo-3.2.0-IJG.txt",
+        "sha256": "75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6",
+        "source": {
+          "url": "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.0/libjpeg-turbo-3.2.0.tar.gz",
+          "sha256": "6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e"
+        },
+        "source_member": "libjpeg-turbo-3.2.0/README.ijg"
+      },
+      {
+        "file": "LICENSE-libjpeg-turbo-3.2.0.txt",
+        "sha256": "ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579",
+        "source": {
+          "url": "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.0/libjpeg-turbo-3.2.0.tar.gz",
+          "sha256": "6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e"
+        },
+        "source_member": "libjpeg-turbo-3.2.0/LICENSE.md"
+      },
+      {
+        "file": "LICENSE-libtiff-4.7.2.txt",
+        "sha256": "0e27c2382d7b8147972bbb746e04059a1152c8d0fda9d03ef1399d1a433c4ade",
+        "source": {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libtiff-4.7.2-3.src.tar.zst",
+          "sha256": "8ecffd4f68b773c3e7569855688f55568de3314b76ce8642f622ecd4f5aa68d5"
+        },
+        "source_member": "mingw-w64-libtiff/tiff-4.7.2.tar.gz!tiff-4.7.2/LICENSE.md"
+      },
+      {
+        "file": "LICENSE-libwebp-1.6.0-PATENTS.txt",
+        "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+        "source": {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libwebp-1.6.0-1.src.tar.zst",
+          "sha256": "c8c63f98e018a7595d22e8a3e65b7caf83345fed666866a6e67d153b16f48141"
+        },
+        "source_member": "mingw-w64-libwebp/libwebp-1.6.0.tar.gz!libwebp-1.6.0/PATENTS"
+      },
+      {
+        "file": "LICENSE-libwebp-1.6.0.txt",
+        "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf",
+        "source": {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libwebp-1.6.0-1.src.tar.zst",
+          "sha256": "c8c63f98e018a7595d22e8a3e65b7caf83345fed666866a6e67d153b16f48141"
+        },
+        "source_member": "mingw-w64-libwebp/libwebp-1.6.0.tar.gz!libwebp-1.6.0/COPYING"
+      },
+      {
+        "file": "LICENSE-libyuv-PATENTS.txt",
+        "sha256": "4da84211f947c6f9f7dd8fbce513e1522e01833407ae732b8c9a2bbb75fed495",
+        "source": {
+          "url": "https://chromium.googlesource.com/libyuv/libyuv/+archive/644251f252a84bf8ce91ff0aca86a9b16b069ab8.tar.gz",
+          "sha256": "5ae176a175780e679f0757b59b0610c267c8562e4272f30b9d4d9dee34b8ef29"
+        },
+        "source_member": "PATENTS"
+      },
+      {
+        "file": "LICENSE-libyuv.txt",
+        "sha256": "2b2cc1180c7e6988328ad2033b04b80117419db9c4c584918bbb3cfec7e9364f",
+        "source": {
+          "url": "https://chromium.googlesource.com/libyuv/libyuv/+archive/644251f252a84bf8ce91ff0aca86a9b16b069ab8.tar.gz",
+          "sha256": "5ae176a175780e679f0757b59b0610c267c8562e4272f30b9d4d9dee34b8ef29"
+        },
+        "source_member": "LICENSE"
+      },
+      {
+        "file": "LICENSE-openjpeg-2.5.4.txt",
+        "sha256": "a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6",
+        "source": {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-openjpeg2-2.5.4-2.src.tar.zst",
+          "sha256": "88be024421b79a557ea9cc94932806f5daddcae5d917895d81ac974df7f38b24"
+        },
+        "source_member": "mingw-w64-openjpeg2/openjpeg-2.5.4.tar.gz!openjpeg-2.5.4/LICENSE"
+      },
+      {
+        "file": "LICENSE-raqm.txt",
+        "sha256": "f6baa5c872ed0c35cde377735f930d97a23e08065d87cf34d766b3aad5beed1e",
+        "source": {
+          "url": "https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-13.0.0.tar.gz",
+          "sha256": "cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510"
+        },
+        "source_member": "pillow-13.0.0/src/thirdparty/raqm/COPYING"
+      },
+      {
+        "file": "LICENSE-zlib-ng-2.3.3.txt",
+        "sha256": "6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee",
+        "source": {
+          "url": "https://codeload.github.com/zlib-ng/zlib-ng/tar.gz/refs/tags/2.3.3",
+          "sha256": "f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b318ca0c907d1"
+        },
+        "source_member": "zlib-ng-2.3.3/LICENSE.md"
+      },
+      {
+        "file": "NOTICE-freetype-2.14.3.txt",
+        "sha256": "bd36c8b474855fa294c2ec5c184544478ef3720aad37d65a6296a4f264fd2d3b",
+        "source": {
+          "url": "https://download.savannah.gnu.org/releases/freetype/freetype-2.14.3.tar.xz",
+          "sha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f"
+        },
+        "source_member": "freetype-2.14.3/LICENSE.TXT"
+      },
+      {
+        "file": "NOTICE-fribidi-shim.txt",
+        "sha256": "fe615f0a041797e3019b7ae3b1f63913fb62714a584ab8f037d4b09acafdf982",
+        "source": {
+          "url": "https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-13.0.0.tar.gz",
+          "sha256": "cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510"
+        },
+        "source_member": "pillow-13.0.0/src/thirdparty/fribidi-shim/fribidi.c"
+      },
+      {
+        "file": "NOTICE-pythoncapi-compat.txt",
+        "sha256": "3144707eedd3f6cb40270ac78864a3874087862c7d73c7560569c7303989953c",
+        "source": {
+          "url": "https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-13.0.0.tar.gz",
+          "sha256": "cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510"
+        },
+        "source_member": "pillow-13.0.0/src/thirdparty/pythoncapi_compat.h"
+      }
+    ],
+    "recoll-chm": [
+      {
+        "file": "COPYING-LGPL-2.1.txt",
+        "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95",
+        "source": {
+          "url": "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.tar.gz",
+          "sha256": "88dd96a8c0464eca144fc791ae60cd31cd8ee78321e67397e25fc095c4a19aa6"
+        },
+        "source_member": "libiconv-1.19/COPYING.LIB"
+      },
+      {
+        "file": "NOTICE-LZX.txt",
+        "sha256": "e177901eff7c492e28b8ea080a6abe4d236ae83877b2c4f3d1043a6968c1115b",
+        "source_member": "src/python/pychm/recollchm/lzx.c",
+        "local_source": "9d2f798ae9dda885631e7592a60f19f017709063b60d58af6836b74e39376b5f"
+      }
+    ]
+  }
+}

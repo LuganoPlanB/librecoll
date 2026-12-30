@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 if sys.flags.isolated and __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,15 +64,17 @@ def generate_fixtures(documents, work):
         if filename.endswith(".zip"):
             with ZipFile(output, "w") as archive:
                 for entry in entries:
-                    archive.writestr(entry.member, fixture_contents(entry))
+                    archive.writestr(ZipInfo(entry.member), fixture_contents(entry))
         elif ".tar" in filename:
-            mode = "w:" + filename.partition(".tar")[2].removeprefix(".")
-            with tarfile.open(output, mode) as archive:
+            data_buffer = BytesIO()
+            with tarfile.open(fileobj=data_buffer, mode="w:") as archive:
                 for entry in entries:
                     data = fixture_contents(entry)
                     member = tarfile.TarInfo(entry.member)
                     member.size = len(data)
                     archive.addfile(member, BytesIO(data))
+            data = data_buffer.getvalue()
+            output.write_bytes(compressors[output.suffix](data) if output.suffix != ".tar" else data)
         elif filename.endswith(".7z"):
             for entry in entries:
                 source = work / entry.member

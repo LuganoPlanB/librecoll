@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 
+from native_link import msvc_link_inputs
 from pdf_inputs import acquire_pins
 from pristine_probe import MACHINES
 
@@ -34,17 +35,24 @@ def build_sevenzip(archive, work, target, arch):
         source.extractall(work, filter="data")
     platform = "x64" if arch == "x86_64" else "arm64"
     bundle = work / target
+    link_flags = (os.getenv("LINK", "") + " /VERBOSE:LIB /MAP:proof.map").strip()
+    environment = os.environ | {"LINK": link_flags}
     result = subprocess.run(
         ["nmake.exe", "/nologo", "/f", "makefile", "CC=cl", f"PLATFORM={platform}"],
-        cwd=bundle, capture_output=True, timeout=600, check=False,
+        cwd=bundle, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600, check=False,
     )
+    detail = result.stdout.decode("utf-8", "replace")
     if result.returncode:
-        detail = (result.stdout + result.stderr).decode("utf-8", "replace")
         raise ValueError(f"7-Zip standalone build failed:\n{detail[-4096:]}")
+    roots = {role: Path(value).resolve()
+             for role, key in (("msvc", "VCToolsInstallDir"), ("windows-sdk", "WindowsSdkDir"))
+             if (value := os.getenv(key))}
+    link_map = (bundle / "proof.map").read_text(encoding="utf-8", errors="replace")
     return bundle / platform / SEVENZIP, work / "DOC", {
         "target": target,
         "platform": platform,
         "vc_tools_version": os.getenv("VCToolsVersion"),
+        "link_inputs": msvc_link_inputs(detail, link_map, roots),
     }
 
 

@@ -142,6 +142,13 @@
       "rationale": "Locate removable Windows CHM and DjVu readers, use Unicode CHM paths, and enforce the available extraction budgets in both bundled readers.",
       "tests": "Build the embedded CPython CHM extension for both architectures, replay standalone, attached and missing-reader fixtures, and check CHM and DjVu budget errors and recovery.",
       "remove_when": "Upstream discovers both private reader locations, uses Unicode CHM paths, and applies cumulative extraction limits."
+    },
+    {
+      "file": "015-windows-helper-discovery.patch",
+      "paths": ["src/common/rclconfig.cpp", "src/internfile/mh_exec.cpp", "src/utils/execmd.h", "src/windows/execmd_w.cpp"],
+      "rationale": "Read Windows filter search paths as Unicode and report missing executables separately from other launch failures and child exits.",
+      "tests": "Replay WordPerfect with the private helper attached, missing, and malformed on a Unicode PATH; require missing-helper and worker diagnostics in their respective cases.",
+      "remove_when": "Upstream uses Unicode Windows filter search paths and distinguishes missing executable launches from other runtime failures."
     }
   ]
 }

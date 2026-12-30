@@ -201,6 +201,10 @@ public:
 
     static bool status_exited(int status);
     static int status_exitstatus(int status);
+#ifdef _WIN32
+    /** Whether the last process launch failed because the executable was missing. */
+    bool executableNotFound() const;
+#endif
 
     pid_t getChildPid();
 

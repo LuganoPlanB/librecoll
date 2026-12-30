@@ -203,11 +203,13 @@ bool MimeHandlerExec::next_document()
     if (status) {
         LOGERR("MimeHandlerExec: command status 0x" <<
                std::hex << status << std::dec << " for " << cmd << "\n");
-        if (ExecCmd::status_exited(status) && ExecCmd::status_exitstatus(status) == 127) {
-            // That's how execmd signals a failed exec (most probably
-            // a missing command). Let'hope no filter uses the same value as
-            // an exit status... Disable myself permanently and signal the 
-            // missing cmd.
+#ifdef _WIN32
+        const bool commandMissing = mexec.executableNotFound();
+#else
+        // The Unix exec wrapper uses exit code 127 for a failed exec.
+        const bool commandMissing = ExecCmd::status_exited(status) && ExecCmd::status_exitstatus(status) == 127;
+#endif
+        if (commandMissing) {
             missingHelper = true;
             m_reason = string("RECFILTERROR HELPERNOTFOUND ") + cmd;
             whatHelper = m_reason;

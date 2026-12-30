@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import stat
 import struct
 import subprocess
 import sys
@@ -23,7 +24,7 @@ from ocr_pack import LANGUAGES, MANIFEST, PACK, PROGRAM
 from offline_fixtures import query_hits
 from pdf_fixtures import FONT, pdf, stream
 from pristine_probe import (
-    INDEX, MACHINES, QUERY, archive_members, isolated_profile, pe_machine,
+    INDEX, MACHINES, QUERY, archive_members, checked_stat, isolated_profile, pe_machine,
     require_native_environment, validate_package, windows_write_access,
 )
 from runtime_probe import validate_negative_relocation, verify_archive, verify_relocation_paths
@@ -41,6 +42,19 @@ VARIANT = {"enabled": "eng", "disabled": "eng", "no-pack": "eng", "no-language":
 ASSETS = Path(__file__).with_name("ocr-fixtures.json")
 WIDTH, HEIGHT = (700, 180)
 MISSING_LANGUAGE_FILE = (PACK / "tessdata/fra.traineddata").as_posix()
+
+
+def clean_temporary_directory(directory):
+    try:
+        if not stat.S_ISDIR(checked_stat(directory).st_mode):
+            return False
+        for entry in directory.iterdir():
+            # Recoll keeps its empty Windows temporary directory between runs.
+            if entry.name != "rcltmp" or not stat.S_ISDIR(checked_stat(entry).st_mode) or any(entry.iterdir()):
+                return False
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def verify_overlay(path, expected_digest, machine):
@@ -214,7 +228,7 @@ def run_ocr(package, root, checks, label, mode, timeout):
     extract("content-invalidation", CASES["image"][0], "rclimgp.py", ("Golden Lantern",), False)
     extract("new-content-cache-hit", CASES["image"][0], "rclimgp.py", ("Golden Lantern",), True)
     state("content-cache", len(cache_files()) == len(initial) + 4)
-    state("temp-clean", not any(Path(env["TEMP"]).iterdir()))
+    state("temp-clean", clean_temporary_directory(Path(env["TEMP"])))
     return fixtures
 
 

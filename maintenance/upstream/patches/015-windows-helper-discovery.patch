@@ -1,0 +1,171 @@
+diff --git a/src/common/rclconfig.cpp b/src/common/rclconfig.cpp
+index 8a55980b71e036fc8e23d88f63d10168a7989b40..e6486b413ae46c1df5534ba56f43c02643882fc2 100644
+--- a/src/common/rclconfig.cpp
++++ b/src/common/rclconfig.cpp
+@@ -2178,10 +2178,12 @@ string RclConfig::findFilter(const string &icmd) const
+     if (path_isabsolute(icmd))
+         return icmd;
+ 
++#ifdef _WIN32
++    string PATH = MedocUtils::wchartoutf8(_wgetenv(L"PATH"));
++#else
+     const char *cp = getenv("PATH");
+-    if (!cp) //??
+-        cp = "";
+-    string PATH(cp);
++    string PATH(cp ? cp : "");
++#endif
+ 
+     // For historical reasons: check in personal config directory
+     PATH = getConfDir() + path_PATHsep() + PATH;
+@@ -2204,9 +2206,16 @@ string RclConfig::findFilter(const string &icmd) const
+     }
+ 
+     // Prepend possible environment variable
++#ifdef _WIN32
++    string envfilters = MedocUtils::wchartoutf8(_wgetenv(L"RECOLL_FILTERSDIR"));
++    if (!envfilters.empty()) {
++        PATH = envfilters + path_PATHsep() + PATH;
++    }
++#else
+     if ((cp = getenv("RECOLL_FILTERSDIR"))) {
+         PATH = string(cp) + path_PATHsep() + PATH;
+-    } 
++    }
++#endif
+ 
+     string cmd;
+     if (ExecCmd::which(icmd, cmd, PATH.c_str())) {
+diff --git a/src/internfile/mh_exec.cpp b/src/internfile/mh_exec.cpp
+index bd628f5b3f6f7f16f7335464b19a0a283dd64cde..6915777e6169d72d781e7766cb431ab16d905929 100644
+--- a/src/internfile/mh_exec.cpp
++++ b/src/internfile/mh_exec.cpp
+@@ -203,11 +203,13 @@ bool MimeHandlerExec::next_document()
+     if (status) {
+         LOGERR("MimeHandlerExec: command status 0x" <<
+                std::hex << status << std::dec << " for " << cmd << "\n");
+-        if (ExecCmd::status_exited(status) && ExecCmd::status_exitstatus(status) == 127) {
+-            // That's how execmd signals a failed exec (most probably
+-            // a missing command). Let'hope no filter uses the same value as
+-            // an exit status... Disable myself permanently and signal the 
+-            // missing cmd.
++#ifdef _WIN32
++        const bool commandMissing = mexec.executableNotFound();
++#else
++        // The Unix exec wrapper uses exit code 127 for a failed exec.
++        const bool commandMissing = ExecCmd::status_exited(status) && ExecCmd::status_exitstatus(status) == 127;
++#endif
++        if (commandMissing) {
+             missingHelper = true;
+             m_reason = string("RECFILTERROR HELPERNOTFOUND ") + cmd;
+             whatHelper = m_reason;
+diff --git a/src/utils/execmd.h b/src/utils/execmd.h
+index c4a18b797c2e885fb94154472013be478aba1c34..7bcfff4f2be86bc338d9f77b624b0b07b90d93ac 100644
+--- a/src/utils/execmd.h
++++ b/src/utils/execmd.h
+@@ -201,6 +201,10 @@ public:
+ 
+     static bool status_exited(int status);
+     static int status_exitstatus(int status);
++#ifdef _WIN32
++    /** Whether the last process launch failed because the executable was missing. */
++    bool executableNotFound() const;
++#endif
+ 
+     pid_t getChildPid();
+ 
+diff --git a/src/windows/execmd_w.cpp b/src/windows/execmd_w.cpp
+index fb6e98bfbf669ee38d83b97a5eb5039ecf9429c6..e70f0a9908ab8b048d078bec0b313215d5993129 100644
+--- a/src/windows/execmd_w.cpp
++++ b/src/windows/execmd_w.cpp
+@@ -189,11 +189,10 @@ static bool is_exe_base(const string& path)
+     {
+         std::scoped_lock<std::mutex> lock(exts_mutex);
+         if (exts.empty()) {
+-            const char *ep = getenv("PATHEXT");
+-            if (!ep || !*ep) {
+-                ep = ".com;.exe;.bat;.cmd";
++            string eps = wchartoutf8(_wgetenv(L"PATHEXT"));
++            if (eps.empty()) {
++                eps = ".com;.exe;.bat;.cmd";
+             }
+-            string eps(ep);
+             trimstring(eps, ";");
+             stringToTokens(eps, exts, ";");
+         }
+@@ -290,6 +289,7 @@ public:
+     int              m_timeoutMs{1000};
+     int m_rlimit_as_mbytes{0};
+     int m_flags;
++    bool m_executableNotFound{false};
+     
+     // We need buffered I/O for getline. The Unix version uses netcon's
+     string m_buf;       // Buffer. Only used when doing getline()s
+@@ -491,8 +491,8 @@ bool ExecCmd::which(const string& cmd, string& exe, const char* path)
+     } else {
+         std::scoped_lock<std::mutex> lock(path_mutex);
+         if (s_pathelts.empty()) {
+-            const char *ep = getenv("PATH");
+-            make_path_vec(ep, s_pathelts);
++            string pathenv = wchartoutf8(_wgetenv(L"PATH"));
++            make_path_vec(pathenv.c_str(), s_pathelts);
+         }
+         pep = &s_pathelts;
+     }
+@@ -788,6 +788,7 @@ errout:
+ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_input,bool has_output)
+ {
+     std::scoped_lock<std::mutex> lock(o_mutex);
++    m->m_executableNotFound = false;
+     { // Debug and logging
+         string command = cmd + " ";
+         for (const auto& arg: args) {
+@@ -820,6 +821,10 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
+     }
+     
+     string cmdline = argvToCmdLine(cmd, args);
++    auto wcmdline = utf8towchar(cmdline);
++    auto workdir = m->m_workDir.empty() ? nullptr : utf8towchar(m->m_workDir);
++    if (cmd.empty() || !wcmdline || (!m->m_workDir.empty() && !workdir))
++        return -1;
+ 
+     HANDLE hInputRead;
+     HANDLE hOutputWrite;
+@@ -861,8 +866,6 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
+         flags |= CREATE_SUSPENDED;
+     // Create the child process. 
+     LOGDEB("ExecCmd:startExec: cmdline [" << cmdline << "]\n");
+-    auto wcmdline = utf8towchar(cmdline);
+-    auto workdir = utf8towchar(m->m_workDir);
+     bSuccess = CreateProcessW(NULL,         // app name
+                               wcmdline.get(),     // command line
+                               NULL,         // process security attributes
+@@ -870,11 +873,16 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
+                               TRUE,         // handles are inherited
+                               flags,        // creation flags
+                               envir,        // Merged environment
+-                              m->m_workDir.empty() ? NULL : workdir.get(),
++                              workdir.get(),
+                               &siStartInfo, // STARTUPINFO pointer
+                               &m->m_piProcInfo); // PROCESS_INFORMATION
+     if (!bSuccess) {
++        DWORD error = GetLastError();
+         printError("ExecCmd::doexec: CreateProcess");
++        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
++            DWORD attrs = workdir ? GetFileAttributesW(workdir.get()) : FILE_ATTRIBUTE_DIRECTORY;
++            m->m_executableNotFound = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
++        }
+     } else if (m->m_job &&
+                (!AssignProcessToJobObject(m->m_job, m->m_piProcInfo.hProcess) ||
+                 ResumeThread(m->m_piProcInfo.hThread) == DWORD(-1))) {
+@@ -1265,6 +1273,10 @@ int ExecCmd::status_exitstatus(int status)
+     return status;
+ }
+ 
++bool ExecCmd::executableNotFound() const
++{
++    return m->m_executableNotFound;
++}
+ 
+ ///////////// ReExec class methods. 
+ ReExec::ReExec(int argc, char *args[])

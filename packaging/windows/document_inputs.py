@@ -7,10 +7,10 @@ import platform
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tarfile
 
+from native_link import link_helper
 from pdf_inputs import acquire_pins
 from pristine_probe import MACHINES
 
@@ -26,9 +26,9 @@ def build_host():
     return f"{'windows' if sys.platform == 'win32' else 'linux'}-{arch}"
 
 
-def document_pins(arch):
+def document_pins(arch, host=None):
     lock = json.loads(LOCK.read_bytes())
-    host = build_host()
+    host = host or build_host()
     if host not in lock["llvm_mingw"]["hosts"]:
         raise ValueError(f"no pinned LLVM-MinGW compiler for {host}")
     return lock, lock["targets"][arch], lock["llvm_mingw"]["hosts"][host]
@@ -80,13 +80,12 @@ def build_unrtf(source, compiler, iconv, output):
     units = sorted((source / "src").glob("*.c"))
     command = [
         compiler, "-std=gnu17", "-O2", "-DNDEBUG", "-DHAVE_CONFIG_H",
+        f"-ffile-prefix-map={source}=.", "-Wl,--no-insert-timestamp",
         "-I", source / "Windows", "-I", source / "src", "-I", iconv / "include",
         *units, source / "Windows/unrtf_w.c", iconv / "lib/libiconv.a",
         "-lshlwapi", "-o", output,
     ]
-    result = subprocess.run(command, cwd=source, capture_output=True, timeout=180, check=False)
-    if result.returncode:
-        raise ValueError(f"UnRTF compilation failed: {result.stderr.decode('utf-8', 'replace').strip()}")
+    return link_helper(command, source, label="UnRTF", extra_roots={"libiconv": iconv})
 
 
 def stage_pyyaml(source, version, site):

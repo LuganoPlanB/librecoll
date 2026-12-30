@@ -4,17 +4,26 @@ import base64
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import os
 from pathlib import Path
+import stat
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import archive_probe
+import native_link
+import ocr_probe
 import runtime_probe
+import specialist_probe
 import stage_runtime
+from distribution_provenance import native_review
 
 
 def write_pe(path, machine):
@@ -83,7 +92,7 @@ class RuntimeStagingTests(unittest.TestCase):
         )
         return subprocess.CompletedProcess(args, 0, output, "")
 
-    def stage(self):
+    def stage(self, **native_options):
         documents = {name: {"version": "fixture"} for name in ("antiword", "unrtf", "pyyaml")}
         archives = {"7zip": {"version": "fixture"}, "python": {"py7zr": {"version": "fixture"}}}
         media = {"python": {name: {"version": "fixture"} for name in ("pillow", "mutagen")}}
@@ -100,7 +109,7 @@ class RuntimeStagingTests(unittest.TestCase):
                 source=self.source, build=self.root / "build", installed=self.installed,
                 crt=self.crt, embedded=self.embedded, output=self.output, arch="arm64", readobj="fixture-readobj",
                 pdf_inputs=self.root, doc_inputs=self.root, archive_inputs=self.root, media_inputs=self.root,
-                tar="fixture-tar",
+                tar="fixture-tar", **native_options,
             )
 
     def test_isolated_python_and_transitive_dlls(self):
@@ -146,6 +155,69 @@ class RuntimeStagingTests(unittest.TestCase):
             self.stage()
         self.assertFalse(self.output.exists())
 
+    def test_archive_fixtures_are_stable_across_build_directories_and_times(self):
+        outputs = []
+        for label, clock in (("first", 1700000000), ("rebuilt", 1800000000)):
+            documents, work = self.root / label / "documents", self.root / label / "work"
+            documents.mkdir(parents=True)
+            with patch("time.time", return_value=clock):
+                archive_probe.generate_fixtures(documents, work)
+            outputs.append({fixture.name: fixture.read_bytes() for fixture in documents.iterdir()})
+            with tarfile.open(documents / "archive.tar.gz", "r:gz") as archive:
+                with archive.extractfile("café/entry.txt") as entry:
+                    self.assertEqual(entry.read(), b"targzipamaranth\n")
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual(outputs[0]["archive.tar.gz"][4:8], bytes(4))
+
+    def test_native_receipts_link_installed_ports_and_msvc_notices(self):
+        metadata = self.installed.parent / "vcpkg"
+        (metadata / "info").mkdir(parents=True)
+        (metadata / "status").write_text(
+            "Package: libmagic\nVersion: 1.2\nPort-Version: 3\nArchitecture: installed\n"
+            "Status: install ok installed\n\n"
+            "Package: libmagic\nFeature: feature\nArchitecture: installed\nStatus: install ok installed\n\n"
+            "Package: dirent\nVersion: 1.26\nArchitecture: installed\nStatus: install ok installed\n",
+            encoding="utf-8",
+        )
+        (metadata / "info/libmagic_1.2#3_installed.list").write_text(
+            "installed/bin/mainlib.dll\ninstalled/bin/nested.dll\ninstalled/share/libmagic/misc/magic.mgc\n",
+            encoding="utf-8",
+        )
+        (metadata / "info/dirent_1.26_installed.list").write_text(
+            "installed/include/dirent.h\n", encoding="utf-8",
+        )
+        copyright_path = self.installed / "share/libmagic/copyright"
+        copyright_path.parent.mkdir(parents=True, exist_ok=True)
+        copyright_path.write_bytes(b"fixture copyright")
+        dirent_copyright = self.installed / "share/dirent/copyright"
+        dirent_copyright.parent.mkdir(parents=True)
+        dirent_copyright.write_bytes(b"fixture header copyright")
+        terms, redist = self.root / "terms.txt", self.root / "redist.txt"
+        terms.write_bytes(b"synthetic terms")
+        redist.write_bytes(b"synthetic redistributable list")
+        self.stage(crt_version="14.50.0", crt_terms=terms, crt_redist_list=redist)
+        report = json.loads((self.output / "runtime-inputs.json").read_bytes())
+        vcpkg = report["native"]["vcpkg"]
+        self.assertEqual(vcpkg["owners"]["bin/mainlib.dll"], "libmagic")
+        self.assertEqual(report["libmagic_database"]["port"], "libmagic")
+        self.assertEqual(vcpkg["ports"]["libmagic"]["port_version"], "3")
+        self.assertEqual((self.output / vcpkg["ports"]["libmagic"]["notice"]["path"]).read_bytes(),
+                         copyright_path.read_bytes())
+        self.assertEqual((self.output / vcpkg["ports"]["dirent"]["notice"]["path"]).read_bytes(),
+                         dirent_copyright.read_bytes())
+        self.assertEqual(report["pe"]["mainlib.dll"]["embedded_ports"], ["dirent"])
+        ownership = {}
+        self.assertEqual(native_review(report, {}, ownership), [])
+        self.assertEqual(ownership["mainlib.dll"], ["vcpkg:libmagic", "vcpkg:dirent"])
+        self.assertEqual(ownership["Share/magic.mgc"], ["vcpkg:libmagic"])
+        vcpkg["ports"]["dirent"]["notice"] = None
+        self.assertIn("vcpkg:dirent: missing installed file list or copyright", native_review(report, {}, {}))
+        msvc = report["native"]["msvc"]
+        self.assertIn("Share/filters/python/vcruntime140.dll", msvc["files"])
+        self.assertEqual(msvc["version"], "14.50.0")
+        self.assertEqual((self.output / msvc["terms"]["path"]).read_bytes(), terms.read_bytes())
+        self.assertEqual((self.output / msvc["redist_list"]["path"]).read_bytes(), redist.read_bytes())
+
     def test_wrong_machine_does_not_publish(self):
         write_pe(self.installed / "bin/nested.dll", stage_runtime.MACHINES["x86_64"])
         with self.assertRaisesRegex(ValueError, "nested.dll: expected PE machine 0xaa64, found 0x8664"):
@@ -166,6 +238,99 @@ class RuntimeStagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "package output already exists"):
             self.stage()
         self.assertEqual(sentinel.read_text(encoding="ascii"), "existing output")
+
+
+class OptionalProbeTests(unittest.TestCase):
+    def test_msvc_link_records_searched_library_hash_and_reported_member(self):
+        with tempfile.TemporaryDirectory() as directory:
+            compiler = Path(directory) / "MSVC toolset"
+            lib = compiler / "lib/x64/libcmt.lib"
+            lib.parent.mkdir(parents=True)
+            lib.write_bytes(b"CRT library fixture")
+            log = f'    Bibliothèque "{lib}":\n'
+            link_map = ("  0001:0000bb00   _start  000000014001cb00 f LIBCMT:exe_main.obj\n"
+                        "  0001:0000bb00   _startup  000000014001cb00 f libcmt:exe_main.obj\n")
+            self.assertEqual(native_link.msvc_link_inputs(log, link_map, {"msvc": compiler}), [
+                {"origin": "msvc", "path": "lib/x64/libcmt.lib", "sha256": stage_runtime.sha256(lib),
+                 "members": ["exe_main.obj"]},
+            ])
+            with self.assertRaisesRegex(ValueError, "missing its searched path"):
+                native_link.msvc_link_inputs("", link_map, {"msvc": compiler})
+            duplicate = compiler / "duplicate" / lib.name
+            duplicate.parent.mkdir()
+            duplicate.write_bytes(b"competing library fixture")
+            with self.assertRaisesRegex(ValueError, "ambiguous MSVC"):
+                native_link.msvc_link_inputs(f"{log}    {duplicate}:\n", link_map, {"msvc": compiler})
+
+    def test_native_link_uses_relative_archive_paths_and_preserves_loaded_members(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outputs = []
+            for checkout in ("first build", "second build"):
+                root = Path(directory) / checkout
+                compiler, sdk = root / "compiler", root / "sdk"
+                runtime, other = compiler / "lib/libmingwex.a", sdk / "lib/iconv.a"
+                runtime.parent.mkdir(parents=True)
+                other.parent.mkdir(parents=True)
+                runtime.write_bytes(b"runtime")
+                other.write_bytes(b"iconv")
+                trace = "\n".join((f"ld.lld: Reading {runtime}", f"ld.lld: Reading {other}",
+                                   f"ld.lld: Reading {root / 'scratch-helper-92.o'}",
+                                   "ld.lld: Loaded libmingwex.a(fopen.o) for fopen",
+                                   "ld.lld: Loaded iconv.a(dos.o) for libiconv"))
+                outputs.append(native_link.link_inputs(trace, root, {"llvm-mingw": compiler, "libiconv": sdk}))
+            self.assertEqual(outputs[0], outputs[1])
+            self.assertEqual([(row["origin"], row["path"], row["members"]) for row in outputs[0]],
+                             [("libiconv", "lib/iconv.a", ["dos.o"]),
+                              ("llvm-mingw", "lib/libmingwex.a", ["fopen.o"])])
+
+    def test_ocr_temp_cleanup_accepts_only_empty_rcltmp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            rcltmp = scratch / "rcltmp"
+            self.assertTrue(ocr_probe.clean_temporary_directory(scratch))
+            rcltmp.mkdir()
+            self.assertTrue(ocr_probe.clean_temporary_directory(scratch))
+            leak = rcltmp / "leftover"
+            leak.mkdir()
+            self.assertFalse(ocr_probe.clean_temporary_directory(scratch))
+            leak.rmdir()
+            (scratch / "unexpected").mkdir()
+            self.assertFalse(ocr_probe.clean_temporary_directory(scratch))
+            (scratch / "unexpected").rmdir()
+            original_stat = Path.lstat
+            for mode, attrs in ((stat.S_IFLNK, 0), (stat.S_IFDIR, stat.FILE_ATTRIBUTE_REPARSE_POINT)):
+                for linked in (scratch, rcltmp):
+                    with patch.object(Path, "lstat", lambda path: SimpleNamespace(st_mode=mode, st_file_attributes=attrs)
+                                      if path == linked else original_stat(path)):
+                        self.assertFalse(ocr_probe.clean_temporary_directory(scratch))
+            rcltmp.rmdir()
+            rcltmp.touch()
+            self.assertFalse(ocr_probe.clean_temporary_directory(scratch))
+
+    def test_specialist_broken_helper_requires_worker_error_instead_of_missing_report(self):
+        invalid = b"CreateProcess : err: 193\nRECFILTERROR WORKER external filter failed\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            variants = (("malformed", invalid, False, "pass"),
+                        ("wrong-machine", invalid.replace(b"193", b"216"), False, "pass"),
+                        ("absent", b"CreateProcess : err: 2", True, "fail"),
+                        ("misclassified", invalid, True, "fail"),
+                        ("partial-code", invalid.replace(b"193", b"1930"), False, "fail"))
+            for label, stderr, missing, expected in variants:
+                def index(args, *, cwd, env, timeout):
+                    helpers = Path(env["PATH"].split(os.pathsep)[0])
+                    self.assertEqual(helpers.name, "München helpers")
+                    self.assertTrue((helpers / "wpd/wpd2html.exe").is_file())
+                    if missing:
+                        report = Path(args[2]) / "cache/missing"
+                        report.write_text("wpd/wpd2html (application/vnd.wordperfect)\n", encoding="utf-8")
+                    return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=stderr)
+
+                checks = []
+                with (patch.dict(os.environ, {"SystemRoot": str(root)}),
+                      patch.object(specialist_probe, "run_bounded", side_effect=index)):
+                    specialist_probe.run_broken_helper(root / "package", root / label, checks, 15)
+                self.assertEqual(checks[0]["status"], expected)
 
 
 class RelocationTests(unittest.TestCase):
