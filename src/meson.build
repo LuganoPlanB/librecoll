@@ -108,6 +108,7 @@ defineslist =     [
 if host_machine.system() == 'windows'
     defineslist += '-D__WIN32__'
     librecolldeps += cpp.find_library('Shlwapi', required: true)
+    librecolldeps += cpp.find_library('Pathcch', required: true)
 endif
 
 if get_option('ext4-birthtime')
