@@ -103,7 +103,10 @@ jobs:
           $triplet = "${{ matrix.vcpkg-triplet }}"
           $installed = Join-Path $env:VCPKG_INSTALLED_DIR $triplet
           $pkgconf = Join-Path $installed "tools\pkgconf\pkgconf.exe"
+          # Standalone LLVM and Visual Studio can both supply llvm-readobj.exe.
+          $readobj = (Get-Command llvm-readobj.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
 
+          "RECOLL_READOBJ=$readobj" | Out-File -FilePath $env:GITHUB_ENV -Append
           "VCPKG_ROOT=$env:RUNVCPKG_VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append
           (Join-Path $installed "bin") | Out-File -FilePath $env:GITHUB_PATH -Append
           "CC=cl" | Out-File -FilePath $env:GITHUB_ENV -Append
@@ -164,7 +167,6 @@ jobs:
           if ($crt.Count -ne 1) {
             throw "Expected one native MSVC redistributable CRT directory under $redist"
           }
-          $llvm = (Get-Command llvm-readobj.exe -CommandType Application).Source
           $tar = Join-Path $env:SystemRoot "System32\tar.exe"
 
           python packaging/windows/stage_runtime.py `
@@ -174,7 +176,7 @@ jobs:
             --archive-inputs (Join-Path $env:RUNNER_TEMP "recoll-archives") `
             --media-inputs (Join-Path $env:RUNNER_TEMP "recoll-media") `
             --crt-version $env:VCToolsVersion `
-            --output $dist --arch "${{ matrix.arch }}" --readobj $llvm --tar $tar
+            --output $dist --arch "${{ matrix.arch }}" --readobj $env:RECOLL_READOBJ --tar $tar
 
       - name: Check packaged help and import during build
         shell: pwsh
@@ -201,7 +203,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/windows/ocr_pack.py --arch "${{ matrix.arch }}" --inputs $inputs `
             --output "src/dist/recoll-headless-windows-ocr-${{ matrix.arch }}.zip" `
-            --readobj (Get-Command llvm-readobj.exe -CommandType Application).Source `
+            --readobj $env:RECOLL_READOBJ `
             --tar (Join-Path $env:SystemRoot "System32\tar.exe")
 
       - name: Upload artifact
@@ -222,13 +224,12 @@ jobs:
         shell: pwsh
         run: |
           $inputs = Join-Path $env:RUNNER_TEMP "recoll-specialist"
-          $readobj = (Get-Command llvm-readobj.exe -CommandType Application).Source
           $tar = Join-Path $env:SystemRoot "System32\tar.exe"
           foreach ($pack in @("chm", "djvu", "wordperfect")) {
             python -IB packaging/windows/specialist_pack.py --pack $pack --arch "${{ matrix.arch }}" --inputs $inputs --acquire
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -IB packaging/windows/specialist_pack.py --pack $pack --arch "${{ matrix.arch }}" --inputs $inputs `
-              --output "src/dist/recoll-headless-windows-specialist-$pack-${{ matrix.arch }}.zip" --readobj $readobj --tar $tar
+              --output "src/dist/recoll-headless-windows-specialist-$pack-${{ matrix.arch }}.zip" --readobj $env:RECOLL_READOBJ --tar $tar
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
@@ -243,7 +244,7 @@ jobs:
         shell: pwsh
         run: |
           python -IB packaging/windows/distribution_audit.py --arch "${{ matrix.arch }}" --packages src/dist `
-            --readobj (Get-Command llvm-readobj.exe -CommandType Application).Source `
+            --readobj $env:RECOLL_READOBJ `
             --output "src/dist/distribution-inventory-${{ matrix.arch }}.json"
 
       - name: Upload distribution inventory for review
