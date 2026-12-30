@@ -9,15 +9,17 @@ import ntpath
 import os
 from pathlib import Path, PureWindowsPath
 import stat
-import struct
 import subprocess
 import sys
 import tempfile
 from urllib.parse import unquote
 from zipfile import BadZipFile, ZipFile
 
+if sys.flags.isolated and __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-MACHINES = {"x86_64": 0x8664, "arm64": 0xAA64}
+from runtime_support import INDEX, MACHINES, QUERY, isolated_profile, pe_machine
+
 CONFIG = ("recoll.conf", "fields", "mimemap", "mimeconf", "mimeview", "backends")
 PYTHON_MODULES = "python/recoll"
 PYTHON_SOURCE = "src/python/recoll/recoll"
@@ -31,8 +33,6 @@ MUTATION_RIGHTS = {
     "change permissions": 0x00040000,
     "change owner": 0x00080000,
 }
-INDEX = "recollindex.exe"
-QUERY = "recollq.exe"
 TEXT_TOKEN = "gleamingquartz"
 TEXT_NAME = "document.txt"
 NATIVE_CASES = (
@@ -50,18 +50,6 @@ RESOURCES = (
     "Share/magic.mgc",
     "COPYING.txt",
 )
-
-
-def pe_machine(stream):
-    header = stream.read(64)
-    if len(header) != 64 or header[:2] != b"MZ":
-        raise ValueError("missing DOS header")
-    offset = struct.unpack_from("<I", header, 60)[0]
-    stream.seek(offset)
-    header = stream.read(24)
-    if offset < 64 or len(header) != 24 or header[:4] != b"PE\0\0":
-        raise ValueError("missing PE/COFF header")
-    return struct.unpack_from("<H", header, 4)[0]
 
 
 def archive_members(archive):
@@ -283,29 +271,6 @@ def require_native_environment(machine):
     for fallback in ("C:/Program Files (x86)/Recoll", "C:/Program Files/Recoll"):
         if (Path(fallback) / "Share/examples/recoll.conf").is_file():
             raise ValueError(f"clean Windows baseline required: found {fallback}")
-
-
-def isolated_profile(root, package):
-    profile, documents, work = (root / name for name in ("profile", "documents", "work"))
-    home, appdata, scratch = (root / name for name in ("home", "appdata", "temp"))
-    for directory in (profile, documents, work, home, appdata, scratch):
-        directory.mkdir()
-    cache = profile / "cache"
-    cache.mkdir()
-    system_root = Path(os.environ["SystemRoot"])
-    env = {
-        "SystemRoot": str(system_root), "WINDIR": str(system_root),
-        "PATH": os.pathsep.join(map(str, (package, system_root / "System32"))),
-        "HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(appdata),
-        "LOCALAPPDATA": str(appdata), "TEMP": str(scratch), "TMP": str(scratch),
-        "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
-    }
-    (profile / "recoll.conf").write_text(
-        f'topdirs = "{documents.as_posix()}"\n'
-        f'cachedir = {cache.as_posix()}\ndbdir = xapiandb\n',
-        encoding="utf-8",
-    )
-    return profile, documents, work, env
 
 
 def native_cases(package, machine, root, package_info, timeout, cases):

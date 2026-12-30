@@ -807,13 +807,17 @@ struct chmFile *chm_open(const char *filename)
         return NULL;
     }
 #else
-    if ((newHandle->fd=CreateFileA(filename,
-                                   GENERIC_READ,
-                                   0,
-                                   NULL,
-                                   OPEN_EXISTING,
-                                   FILE_ATTRIBUTE_NORMAL,
-                                   NULL)) == CHM_NULL_FD)
+    /* Recoll passes UTF-8 filenames through the Python filter protocol. */
+    int wide_len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, NULL, 0);
+    WCHAR *wide_name = wide_len > 0 ? malloc((size_t)wide_len * sizeof(WCHAR)) : NULL;
+    if (wide_name != NULL)
+    {
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, wide_name, wide_len) > 0)
+            newHandle->fd = CreateFileW(wide_name, GENERIC_READ, FILE_SHARE_READ, NULL,
+                                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        free(wide_name);
+    }
+    if (newHandle->fd == CHM_NULL_FD)
     {
         free(newHandle);
         return NULL;

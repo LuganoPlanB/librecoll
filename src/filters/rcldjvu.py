@@ -22,6 +22,7 @@ import sys
 import rclexecm
 import subprocess
 import codecs
+from pathlib import Path
 
 from rclbasehandler import RclBaseHandler
 
@@ -33,20 +34,44 @@ class DJVUExtractor(RclBaseHandler):
 
     def __init__(self, em):
         super(DJVUExtractor, self).__init__(em)
-        self.djvutxt = rclexecm.which("djvutxt")
+        overlay = Path(__file__).resolve().with_name("djvu-tools") / "bin"
+        self.bundled = sys.platform == "win32" and overlay.is_dir()
+
+        def find_tool(name):
+            if self.bundled:
+                path = overlay / (name + ".exe")
+                return str(path) if path.is_file() else None
+            return rclexecm.which(name)
+
+        self.djvutxt = find_tool("djvutxt")
         if not self.djvutxt:
             print("RECFILTERROR HELPERNOTFOUND djvutxt")
             sys.exit(1)
-        self.djvused = rclexecm.which("djvused")
+        self.djvused = find_tool("djvused")
 
     def html_text(self, fn):
         self.em.setmimetype("text/html")
         fn = rclexecm.subprocfile(fn)
+        limit = min(self.em.budgetbytes, self.em.maxmembersize) if self.bundled else 0
+        remaining = limit
+
+        def converter_output(command):
+            nonlocal remaining
+            if not self.bundled:
+                return subprocess.check_output(command)
+            try:
+                output = rclexecm.bounded_output(command, remaining)
+            except subprocess.CalledProcessError as error:
+                remaining -= len(error.output or b"")
+                raise
+            remaining -= len(output)
+            return output
+
         # Extract metadata
         metadata = b""
         if self.djvused:
             try:
-                metadata = subprocess.check_output(
+                metadata = converter_output(
                     [
                         self.djvused,
                         fn,
@@ -55,7 +80,9 @@ class DJVUExtractor(RclBaseHandler):
                         "select;print-meta;select 1;print-meta",
                     ]
                 )
-            except Exception as e:
+            except rclexecm.ExtractionLimit:
+                raise
+            except (OSError, subprocess.CalledProcessError) as e:
                 self.em.rclog(f"djvused failed: {e}")
         fields = (
             b"author",
@@ -68,7 +95,7 @@ class DJVUExtractor(RclBaseHandler):
         )
         metadic = {}
         for f in fields:
-            metadic[f] = b""
+            metadic[f] = bytearray()
         if metadata.startswith(codecs.BOM_UTF8):
             metadata = metadata[_BOMLEN:]
 
@@ -78,34 +105,39 @@ class DJVUExtractor(RclBaseHandler):
                 nm = ll[0].strip().lower()
                 if nm in fields:
                     value = (b" ".join(ll[1:])).strip(b' \t"')
-                    metadic[nm] += value + b" "
+                    metadic[nm].extend(value + b" ")
         # self.em.rclog(f"METADIC: {metadic}")
 
         # Main text
-        txtdata = subprocess.check_output([self.djvutxt, fn])
+        txtdata = converter_output([self.djvutxt, fn])
 
-        data = b"<html><head>\n"
+        data = bytearray(b"<html><head>\n")
+
+        def append(*parts):
+            if self.bundled and len(data) + sum(map(len, parts)) > limit:
+                raise rclexecm.ExtractionLimit("DjVu HTML exceeds expanded-byte limit")
+            for part in parts:
+                data.extend(part)
+
+        def escaped(value):
+            if self.bundled:
+                # Count the expansion before allocating escaped text.
+                size = len(value) + sum(value.count(char) * extra for char, extra in (
+                    (b"&", 4), (b"<", 3), (b">", 3), (b'"', 5),
+                ))
+                if size > limit - len(data):
+                    raise rclexecm.ExtractionLimit("DjVu HTML exceeds expanded-byte limit")
+            return rclexecm.htmlescape(value)
+
         if metadic[b"title"]:
-            data += (
-                b"<title>"
-                + rclexecm.htmlescape(metadic[b"title"].strip())
-                + b"</title>\n"
-            )
-        data += b'<meta http-equiv="Content-Type" content="text/html;charset=UTF-8">\n'
+            append(b"<title>", escaped(metadic[b"title"].strip()), b"</title>\n")
+        append(b'<meta http-equiv="Content-Type" content="text/html;charset=UTF-8">\n')
         for nm in [nm for nm in fields if nm != b"title"]:
             if metadic[nm]:
-                data += (
-                    b'<meta name="'
-                    + nm
-                    + b'" content="'
-                    + rclexecm.htmlescape(metadic[nm].strip())
-                    + b'">\n'
-                )
-        data += b"</head><body><pre>"
-
-        data += rclexecm.htmlescape(txtdata)
-        data += b"</pre></body></html>"
-        return data
+                append(b'<meta name="', nm, b'" content="', escaped(metadic[nm].strip()), b'">\n')
+        append(b"</head><body><pre>")
+        append(escaped(txtdata), b"</pre></body></html>")
+        return bytes(data)
 
 
 # Main program: create protocol handler and extractor and run them

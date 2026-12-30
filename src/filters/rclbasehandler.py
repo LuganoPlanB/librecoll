@@ -54,6 +54,8 @@ class RclBaseHandler(object):
             # Note: "html_text" can change self.outputmimetype and
             # output text/plain
             html = self.html_text(fn)
+        except rclexecm.ExtractionLimit:
+            raise
         except Exception as err:
             # import traceback
             # traceback.print_exc()

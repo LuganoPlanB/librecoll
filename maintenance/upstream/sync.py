@@ -127,6 +127,10 @@ class Replay:
         return self.scan_worktree(fork, head)
 
     def scan_worktree(self, directory, base_tree):
+        # A reset to the same tree can retain cached stat data. Start with
+        # an empty private index so equal-size edits are read from disk even
+        # when the filesystem reports the same timestamps.
+        self.run("read-tree", "--empty")
         self.run("read-tree", "-i", "--reset", base_tree)
         self.run(f"--work-tree={directory}", "add", "-A", "--", ".", cwd=directory)
         return self.tree()

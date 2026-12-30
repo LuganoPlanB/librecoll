@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "packs": {
+    "djvu": {
+      "version": "3.5.30-2",
+      "program_provider": "djvulibre",
+      "archives": [
+        "djvulibre",
+        "libc++-runtime",
+        "libjpeg-turbo"
+      ],
+      "sources": {
+        "djvulibre": {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-djvulibre-3.5.30-2.src.tar.zst",
+          "sha256": "526ab381aabb3f78c4ee49a9056eb85333c348c2a808d19711558e6e15ec9bd7"
+        }
+      }
+    },
+    "wordperfect": {
+      "version": "0.10.3-3",
+      "program_provider": "libwpd",
+      "archives": [
+        "libc++-runtime",
+        "librevenge",
+        "libwpd",
+        "zlib"
+      ],
+      "sources": {
+        "libwpd": {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libwpd-0.10.3-3.src.tar.zst",
+          "sha256": "e0deac916cbb6502bc34899f5df97395616bc528463ea7204a220da353dc51d7"
+        },
+        "librevenge": {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-librevenge-0.0.7-1.src.tar.zst",
+          "sha256": "427f4e22eeed6801603e96f18daa1016188d3d4d2c814a8d4f7c1ae77ef9ec9a"
+        }
+      }
+    },
+    "chm": {
+      "version": "Recoll 1.46.3 recollchm / CPython 3.11"
+    }
+  },
+  "targets": {
+    "x86_64": {
+      "prefix": "clang64",
+      "archives": {
+        "djvulibre": {
+          "url": "https://repo.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-djvulibre-3.5.30-2-any.pkg.tar.zst",
+          "sha256": "573e69e57603e99f2f21fc11bd2a0ba62b9e9351ce3304444b73d02a05b1b286"
+        },
+        "libc++-runtime": {
+          "url": "https://repo.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libc++-runtime-23.1.8-1-any.pkg.tar.zst",
+          "sha256": "4a5930642e2763b04c2d217d2c65fd07cf803ea5e99c4c190a7f73ecc14bc7c1"
+        },
+        "libjpeg-turbo": {
+          "url": "https://repo.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libjpeg-turbo-3.2.2-1-any.pkg.tar.zst",
+          "sha256": "b154f4c7a86768888ef3f8e14326a5b3577dd6ca57af3420f27815f6a2028bed"
+        },
+        "librevenge": {
+          "url": "https://repo.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-librevenge-0.0.7-1-any.pkg.tar.zst",
+          "sha256": "0589914a6e6bfd1562fcd3e990466b68c0967cb313970ab4fb51816f1ed04834"
+        },
+        "libwpd": {
+          "url": "https://repo.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libwpd-0.10.3-3-any.pkg.tar.zst",
+          "sha256": "f7e23fabf4ddf6ce6a424a1afdf35e930960271b8bff6327a4143e40974e3465"
+        },
+        "zlib": {
+          "url": "https://repo.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-zlib-1.4-4-any.pkg.tar.zst",
+          "sha256": "90f10cc5512f191db16e3c47abf213e07c1e311357c7e2592ffc8d15b95275a6"
+        }
+      }
+    },
+    "arm64": {
+      "prefix": "clangarm64",
+      "archives": {
+        "djvulibre": {
+          "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-djvulibre-3.5.30-2-any.pkg.tar.zst",
+          "sha256": "3b989add04ded28be5fe1e7c619a8cfea47f558ac6141af68c2340278d33be11"
+        },
+        "libc++-runtime": {
+          "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libc++-runtime-23.1.8-1-any.pkg.tar.zst",
+          "sha256": "93dea03dc2b424653b34462dea5039a5de011947cdf51fc51140aa9353f5cc5a"
+        },
+        "libjpeg-turbo": {
+          "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libjpeg-turbo-3.2.2-1-any.pkg.tar.zst",
+          "sha256": "dd0dbede17f95c9ea2053361f3be935e16f6bead967a4526211e9b891ebd4cd5"
+        },
+        "librevenge": {
+          "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-librevenge-0.0.7-1-any.pkg.tar.zst",
+          "sha256": "ae6234828f4ede4e6883d808d771399b5c649ad035ef979230e79a7635a51caa"
+        },
+        "libwpd": {
+          "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libwpd-0.10.3-3-any.pkg.tar.zst",
+          "sha256": "f5efe12f31000c7bc7b48358595e3bbf1eec0c8566dc0933f4d54dd825fa586c"
+        },
+        "zlib": {
+          "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-zlib-1.4-4-any.pkg.tar.zst",
+          "sha256": "053fb01d035f9150bfe126b80a754c2a420b91d69c70198185710a8b2fe40eb5"
+        }
+      }
+    }
+  }
+}

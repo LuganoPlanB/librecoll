@@ -132,6 +132,16 @@
       "rationale": "Dispatch the headless bundle to its metadata and bounded page OCR adapters.",
       "tests": "Index scanned images, mixed PDFs and digital PDFs with OCR disabled, enabled, and missing language data; replay profile cache hits and invalidation.",
       "remove_when": "Upstream supports the bundle's optional OCR dependency discovery and page-selective OCR."
+    },
+    {
+      "file": "014-specialist-reader-paths.patch",
+      "paths": [
+        "src/filters/rclbasehandler.py", "src/filters/rclchm.py", "src/filters/rcldjvu.py",
+        "src/python/pychm/recollchm/chm.py", "src/python/pychm/recollchm/chm_lib.c"
+      ],
+      "rationale": "Locate removable Windows CHM and DjVu readers, use Unicode CHM paths, and enforce the available extraction budgets in both bundled readers.",
+      "tests": "Build the embedded CPython CHM extension for both architectures, replay standalone, attached and missing-reader fixtures, and check CHM and DjVu budget errors and recovery.",
+      "remove_when": "Upstream discovers both private reader locations, uses Unicode CHM paths, and applies cumulative extraction limits."
     }
   ]
 }

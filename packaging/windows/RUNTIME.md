@@ -177,6 +177,101 @@ input changes invalidate a cached result. Reindex existing documents after
 changing OCR configuration. No cache is created for disabled OCR, missing
 models or born-digital PDF pages.
 
+### Optional specialist reader packs
+
+Each specialist ZIP is an independent overlay for one architecture. During
+provisioning, extract the matching ZIP into the core package root, then protect
+the complete tree. To remove an overlay, reprovision the package without its
+directory. Reindex affected documents after changing the overlays.
+
+| Pack | Directory below `Share/filters` | Windows x64 | Windows ARM64 | Qualified input |
+| --- | --- | --- | --- | --- |
+| `chm` | `chm-tools` | CPython 3.11 binding builds and PE closure checked | CPython 3.11 binding builds and PE closure checked | Text in a CHM HTML topic, with its member path |
+| `djvu` | `djvu-tools` | DjVuLibre 3.5.30-2 PE closure checked | DjVuLibre 3.5.30-2 PE closure checked | Existing text layer and title metadata |
+| `wordperfect` | `wpd` | libwpd 0.10.3-3 PE closure checked | libwpd 0.10.3-3 PE closure checked | WordPerfect 5 text converted to HTML |
+
+Linux replay covers standalone documents and the same three readers inside
+EML attachments. It also checks missing-helper reports and regular text and
+mail queries with only the core. Windows runtime qualification requires the
+native replay below on each architecture. DjVu image-only pages require a
+separate OCR workflow. WordPerfect format revisions beyond the fixture have
+converter-dependent coverage.
+
+The bundled DjVu converter's metadata and text share the remaining expanded
+byte allowance. The CHM reader checks object sizes before allocating their
+contents, limits discovered topic entries, and bounds concatenated HTML when
+`chmcatenate` is enabled. The native replay checks explicit document errors
+under small budgets and indexes a healthy document with the same reader after
+each rejection.
+
+Run `specialist_pack.py --pack PACK --arch ARCH --inputs INPUTS --acquire` to
+populate a verified build cache. Build offline with the same arguments and
+`--output ZIP --readobj LLVM_READOBJ --tar TAR` in place of `--acquire`. The
+CHM build uses the pinned LLVM-MinGW compiler and CPython developer ZIP while
+the other packs stage the pinned MSYS2 PE closures. Each `pack-inputs.json`
+records the build inputs, loader imports, resources and hashes. Retain the
+matched MSYS2 source bundles and exact Recoll checkout alongside the artifacts
+for redistribution review.
+
+The following limitations apply to both x64 and ARM64.
+
+| Feature | Installation requirement or limitation |
+| --- | --- |
+| Outlook PST and OST | External-only. Recoll requires its modified libpff `pffexport` with `-s` mail streaming. Stock libpff's file-tree export cannot supply Recoll's stream. No pinned build of the streaming variant with a qualified attached-message PST and OST fixture is included on either target. |
+| Hanword HWP | External-only. The pyhwp 0.1b15 path needs the Python 3.11 dependencies and a Windows `hwp5html` launcher. The combined AGPL distribution terms and target runtime coverage are unresolved. Convert on a separately provisioned system or use an independently qualified pyhwp setup. |
+| LibreOffice conversion | External-only. Where an upstream handler uses `soffice`, it needs a separately provisioned LibreOffice and a writable private profile. Core Office and ODF fixtures use the bundled readers. |
+| RAR | External-only. The optional Recoll `rarfile` filter needs a separately provisioned backend with suitable terms. The core uses the standalone 7-Zip target for its supported archives. |
+| Apple Pages, Numbers and Keynote | External-only. The upstream handler uses LibreOffice and its coverage depends on the input generation. Export to a supported core format where possible. |
+| Language-specific tokenizers | External-only. Korean MeCab, Chinese Jieba and Japanese fugashi/MeCab need the matching runtime and dictionaries. The core has Recoll's generic CJK n-gram indexing. |
+| Spelling suggestions | External-only for this build. The headless configuration disables Aspell. Suggestions require an Aspell-enabled build and a matching dictionary. |
+
+### SDK capability report
+
+Run the bundled Python interpreter with `Share/capabilities/recoll_capabilities.py`
+and read its single JSON object from standard output. The schema is installed
+as `Share/capabilities/capabilities.schema.json`. `runtime-inputs.json` records
+the entry point and hashes of the catalog, schema, runtime code and smoke fixtures.
+
+```powershell
+& "$Bundle\Share\filters\python\python.exe" -IB `
+  "$Bundle\Share\capabilities\recoll_capabilities.py" --profile $Profile
+```
+
+Omit `--profile` to use the bundle defaults. With a profile, the command reads
+top-level OCR switches and language, `[index]` MIME dispatch, top-level
+standalone decompressor overrides, and the `missing` report from its cache
+or configuration directory. Dispatch uses the MIME type of each smoke fixture.
+Related MIME names are retained when matching missing reports. It leaves the
+profile untouched. Custom dispatch commands are reported as unqualified. The
+capability check indexes its own small documents, then checks content queries
+and exact member paths in a separate disposable profile with a restricted PATH.
+It uses the configured language for enabled OCR cases and bundle defaults for
+the other extraction settings. Profile edits and document-specific extraction
+errors after the check can change results.
+
+| Format state | Meaning |
+| --- | --- |
+| `unavailable` | The overlay is absent, the capability is external-only, or the profile selects a custom dispatch. |
+| `disabled` | The installed reader is present and the selected profile disables it. |
+| `working` | The verified bundle configuration returned the expected smoke query results and recorded no missing helper for the format. |
+| `failed` | An installed component failed integrity checks, a required resource or setting is invalid, or the extraction query failed. |
+
+Each format reports its ID, MIME types, pack, version, runtime presence,
+enablement and verified query counts. An overlay's manifest and PE machine
+are checked before its fixtures are submitted. An installed pack with an
+incorrect architecture, version or hash remains visible with an `invalid`
+integrity status and a resource diagnostic. A pack reports the most significant
+state among its formats in the order `failed`, `working`, `disabled`,
+`unavailable`. The report retains existing Recoll `missing` records under
+`reported_missing`, and reports fresh records under the individual probe's
+`missing` field. An earlier missing record remains visible after a successful
+current probe.
+
+Use the state, diagnostic `code` and `resource` fields for automation. A valid
+report exits zero even when an individual feature is unavailable or failed.
+Exit 2 with `capabilities_unavailable` means the capability command could not
+inspect the bundle or prepare its probe. `--timeout` sets the per-command timeout.
+
 [cpython]: https://www.python.org/ftp/python/3.11.9/windows-3.11.9.json
 
 ## Native offline replay
@@ -308,3 +403,41 @@ password `pdf-fixture-password`. The replay requires no pypdf installation.
 The DOC fixture is a compressed, base64-encoded Word 97 file. It was generated
 from original UTF-8 text with LibreOffice 25.2.3.2 and verified by Antiword.
 The replay uses the checked-in bytes directly.
+
+Run the specialist replay against two Unicode relocations containing the same
+core and all three reviewed specialist ZIPs, plus an independent protected
+core-only relocation. The replay verifies each overlay's SHA-256, file
+inventory and architecture before testing the readers and missing-helper
+diagnostics. Retain the core and all overlay hashes with each target report.
+
+```powershell
+& 'C:\ReplayInputs\Python311\python.exe' -IB packaging/windows/specialist_probe.py `
+  --arch x86_64 --zip 'C:\ReplayInputs\recoll-headless-windows-x86_64.zip' `
+  --sha256 $ReviewedZipHash `
+  --package 'C:\ReplayInputs\搬送 one\Recoll' `
+  --package 'C:\ReplayInputs\移設 two\Recoll' `
+  --core-only 'C:\ReplayInputs\標準 core\Recoll' `
+  --overlay chm 'C:\ReplayInputs\recoll-headless-windows-specialist-chm-x86_64.zip' $ChmHash `
+  --overlay djvu 'C:\ReplayInputs\recoll-headless-windows-specialist-djvu-x86_64.zip' $DjvuHash `
+  --overlay wordperfect 'C:\ReplayInputs\recoll-headless-windows-specialist-wordperfect-x86_64.zip' $WpdHash `
+  --report 'C:\ReplayResults\specialist-x86_64.json'
+```
+
+Use `capabilities_probe.py` with the core ZIP and both fully provisioned
+relocations, the core-only relocation, and two additional protected copies.
+For `--corrupt`, provision all four overlays and append one ASCII `!` byte
+to `Share/filters/djvu-tools/bin/djvutxt.exe` before applying protection.
+For `--mixed`, install all matching overlays except CHM and install the
+reviewed CHM ZIP for the other architecture. Provide that ZIP and SHA-256
+with `--foreign-chm`. Keep the archive files and the report outside the packages.
+
+```powershell
+& 'C:\ReplayInputs\Python311\python.exe' -IB packaging/windows/capabilities_probe.py `
+  --arch x86_64 --zip $CoreZip --sha256 $CoreHash `
+  --package 'C:\ReplayInputs\搬送 one\Recoll' --package 'C:\ReplayInputs\移設 two\Recoll' `
+  --core-only 'C:\ReplayInputs\標準 core\Recoll' `
+  --corrupt 'C:\ReplayInputs\破損 reader\Recoll' --mixed 'C:\ReplayInputs\混合 reader\Recoll' `
+  --overlay chm $ChmZip $ChmHash --overlay djvu $DjvuZip $DjvuHash `
+  --overlay wordperfect $WpdZip $WpdHash --overlay ocr $OcrZip $OcrHash `
+  --foreign-chm $ArmChmZip $ArmChmHash --report 'C:\ReplayResults\capabilities-x86_64.json'
+```

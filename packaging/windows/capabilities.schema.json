@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Recoll Windows bundle capability report, version 1",
+  "type": "object",
+  "required": ["schema", "architecture", "machine", "packs", "formats", "reported_missing", "diagnostics"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": 1},
+    "architecture": {"enum": ["x86_64", "arm64", null]},
+    "machine": {"enum": ["0x8664", "0xaa64", null]},
+    "packs": {"type": "array", "items": {"$ref": "#/$defs/pack"}},
+    "formats": {"type": "array", "items": {"$ref": "#/$defs/format"}},
+    "reported_missing": {"$ref": "#/$defs/missingReport"},
+    "diagnostics": {"$ref": "#/$defs/diagnostics"}
+  },
+  "$defs": {
+    "state": {"enum": ["unavailable", "disabled", "working", "failed"]},
+    "strings": {"type": "array", "items": {"type": "string"}},
+    "diagnostics": {"type": "array", "items": {
+      "type": "object",
+      "required": ["code"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+        "resource": {"type": "string"}, "step": {"type": "string"},
+        "expected": {"type": "string"}, "actual": {"type": "string"},
+        "detail": {"type": "string"}, "exit": {"type": "integer"}, "hits": {"type": "integer"}
+      }
+    }},
+    "missingEntries": {"type": "array", "items": {
+      "type": "object", "required": ["helper", "mime_types"], "additionalProperties": false,
+      "properties": {"helper": {"type": "string"}, "mime_types": {"$ref": "#/$defs/strings"}}
+    }},
+    "missingReport": {
+      "type": "object", "required": ["status", "entries"], "additionalProperties": false,
+      "properties": {
+        "status": {"enum": ["not_requested", "absent", "read", "unreadable"]},
+        "entries": {"$ref": "#/$defs/missingEntries"}
+      }
+    },
+    "pack": {
+      "type": "object",
+      "required": ["id", "delivery", "version", "runtime_version", "present", "integrity", "state", "diagnostics"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"}, "delivery": {"enum": ["core", "overlay", "external"]},
+        "version": {"type": ["string", "null"]}, "runtime_version": {"type": ["string", "null"]},
+        "present": {"type": "boolean"}, "integrity": {"enum": ["missing", "invalid", "verified", "external"]},
+        "state": {"$ref": "#/$defs/state"}, "diagnostics": {"$ref": "#/$defs/diagnostics"}
+      }
+    },
+    "format": {
+      "type": "object",
+      "required": ["id", "mime_types", "pack", "version", "runtime_present", "enabled", "state", "diagnostics", "reported_missing", "probe"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"}, "mime_types": {"$ref": "#/$defs/strings"},
+        "pack": {"type": "string"}, "version": {"type": ["string", "null"]},
+        "runtime_present": {"type": "boolean"}, "enabled": {"type": ["boolean", "null"]},
+        "state": {"$ref": "#/$defs/state"}, "diagnostics": {"$ref": "#/$defs/diagnostics"},
+        "reported_missing": {"$ref": "#/$defs/missingEntries"},
+        "probe": {
+          "type": "object", "required": ["status", "expected", "passed", "missing"], "additionalProperties": false,
+          "properties": {
+            "status": {"enum": ["not_run", "passed", "failed"]},
+            "expected": {"type": "integer", "minimum": 0}, "passed": {"type": "integer", "minimum": 0},
+            "missing": {"$ref": "#/$defs/missingEntries"}
+          }
+        }
+      }
+    }
+  }
+}
