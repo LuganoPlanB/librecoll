@@ -59,6 +59,7 @@ jobs:
             msvc-arch: arm64
 
     env:
+      VCPKG_REVISION: cf9b6f1a47898a888f9e86e346a9adfa68357380
       VCPKG_DEFAULT_TRIPLET: ${{ matrix.vcpkg-triplet }}
       VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.vcpkg-triplet }}
       VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
@@ -88,14 +89,43 @@ jobs:
         with:
           arch: ${{ matrix.msvc-arch }}
 
+      - name: Restore vcpkg downloads and binary packages
+        id: vcpkg-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ runner.temp }}/recoll-vcpkg-cache
+            !${{ runner.temp }}/recoll-vcpkg-cache/downloads/tools
+          key: vcpkg-v1-${{ runner.os }}-${{ matrix.vcpkg-triplet }}-${{ env.VCToolsVersion }}-${{ env.VCPKG_REVISION }}-${{ hashFiles('vcpkg.json', '.github/vcpkg-triplets/*.cmake') }}
+
+      - name: Prepare vcpkg cache directories
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP "recoll-vcpkg-cache"
+          New-Item -ItemType Directory -Force -Path "$cache/downloads", "$cache/binaries" | Out-Null
+
       - name: Set up vcpkg
         uses: lukka/run-vcpkg@v11
+        env:
+          # Override run-vcpkg's obsolete x-gha backend. vcpkg checks each package ABI.
+          VCPKG_BINARY_SOURCES: 'clear;files,${{ runner.temp }}/recoll-vcpkg-cache/binaries,readwrite'
+          VCPKG_DOWNLOADS: ${{ runner.temp }}/recoll-vcpkg-cache/downloads
         with:
           vcpkgDirectory: '${{ github.workspace }}/.vcpkg'
-          vcpkgGitCommitId: cf9b6f1a47898a888f9e86e346a9adfa68357380
+          vcpkgGitCommitId: ${{ env.VCPKG_REVISION }}
           runVcpkgInstall: true
           vcpkgJsonGlob: 'vcpkg.json'
-          runVcpkgFormatString: '[`install`, `--recurse`, `--clean-after-build`, `--x-install-root`, `$[env.VCPKG_INSTALLED_DIR]`, `--triplet`, `$[env.VCPKG_DEFAULT_TRIPLET]`, `--host-triplet`, `$[env.VCPKG_DEFAULT_HOST_TRIPLET]`, `--overlay-triplets`, `$[env.VCPKG_OVERLAY_TRIPLETS]`]'
+          runVcpkgFormatString: '[`install`, `--recurse`, `--clean-buildtrees-after-build`, `--clean-packages-after-build`, `--x-install-root`, `$[env.VCPKG_INSTALLED_DIR]`, `--triplet`, `$[env.VCPKG_DEFAULT_TRIPLET]`, `--host-triplet`, `$[env.VCPKG_DEFAULT_HOST_TRIPLET]`, `--overlay-triplets`, `$[env.VCPKG_OVERLAY_TRIPLETS]`]'
+
+      # Save before compilation so a later packaging failure still warms the cache.
+      - name: Save vcpkg downloads and binary packages
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ${{ runner.temp }}/recoll-vcpkg-cache
+            !${{ runner.temp }}/recoll-vcpkg-cache/downloads/tools
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
       - name: Configure native dependency environment
         shell: pwsh
