@@ -45,7 +45,7 @@ class PPTFilter:
         if cmd:
             # ppt-dump.py often exits 1 with valid data. Ignore exit value
             return (
-                [sys.executable, cmd, "--no-struct-output", "--dump-text"],
+                [sys.executable, "-B", cmd, "--no-struct-output", "--dump-text"],
                 PPTProcessData(self.em),
                 rclexec1.Executor.opt_ignxval,
             )

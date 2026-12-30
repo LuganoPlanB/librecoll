@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Replay the bundled document handlers against two immutable Windows relocations."""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from zipfile import BadZipFile
+
+if sys.flags.isolated and __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from bounded_process import run_bounded
+from document_fixtures import DOCUMENTS, DOCX, EPUB, TEXT, generate_documents
+from offline_fixtures import query_hits
+from pristine_probe import INDEX, MACHINES, QUERY, isolated_profile, require_native_environment
+from runtime_probe import validate_offline_relocations
+
+
+MISSING_STYLESHEET = "recoll-fixture-absent-style.xsl"
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+CASE_IDS = (
+    "defaults.index", *(f"defaults.{entry.id}" for entry in DOCUMENTS),
+    "explicit.index", *(f"explicit.{entry.id}" for entry in EPUB),
+    "missing.index", "missing.text", "missing.docx",
+)
+
+
+def run_documents(package, root, checks, label, timeout):
+    root.mkdir()
+
+    def scenario(name):
+        directory = root / name
+        directory.mkdir()
+        return isolated_profile(directory, package)
+
+    def invoke(case, args, work, env, validate):
+        check = {"id": f"{label}.{case}", "argv": list(map(str, args)), "exit": None}
+        try:
+            result = run_bounded(check["argv"], cwd=work, env=env, timeout=timeout)
+            check.update(
+                exit=result.returncode, stdout=result.stdout.decode("utf-8", "replace"),
+                stderr=result.stderr.decode("utf-8", "replace"),
+            )
+            validate(result, check)
+        except subprocess.TimeoutExpired as exc:
+            check.update(
+                error=f"timed out after {timeout} seconds",
+                stdout=(exc.stdout or b"").decode("utf-8", "replace"),
+                stderr=(exc.stderr or b"").decode("utf-8", "replace"),
+            )
+        except (OSError, ValueError) as exc:
+            check["error"] = str(exc)
+        check["status"] = "fail" if "error" in check else "pass"
+        checks.append(check)
+        return check["status"] == "pass"
+
+    def index(mode, profile, work, env, missing=False):
+        def validate(result, check):
+            if missing:
+                output = check["stderr"] + check["stdout"]
+                if result.returncode not in (0, 1) or not re.search(
+                    rf"MimeHandlerXslt: file_scan error for: [^\r\n]*{re.escape(MISSING_STYLESHEET)}",
+                    output,
+                ):
+                    raise ValueError("expected the missing stylesheet diagnostic from the XSLT handler")
+            elif result.returncode:
+                raise ValueError("indexing failed")
+
+        return invoke(f"{mode}.index", [package / INDEX, "-c", profile], work, env, validate)
+
+    def query(mode, profile, documents, work, env, fixture, *, member=None, missing=False):
+        path = (documents / fixture.filename).as_posix().lstrip("/").casefold()
+        expected = [] if missing else [(path, fixture.member if member is None else member)]
+
+        def validate(result, check):
+            check["expected_hits"] = expected
+            if result.returncode:
+                raise ValueError("query failed")
+            check["result_count"], check["hits"] = query_hits(result.stdout)
+            if check["hits"] != expected:
+                raise ValueError("unexpected document URL or internal path")
+
+        invoke(
+            f"{mode}.{fixture.id}",
+            [package / QUERY, "-c", profile, "-E", "-n", "0", "-F", "url ipath", "-N", fixture.token],
+            work, env, validate,
+        )
+
+    profile, documents, work, env = scenario("defaults")
+    generate_documents(documents)
+    hashes = {}
+    for entry in DOCUMENTS:
+        if entry.filename not in hashes:
+            with (documents / entry.filename).open("rb") as stream:
+                hashes[entry.filename] = hashlib.file_digest(stream, "sha256").hexdigest()
+    if index("defaults", profile, work, env):
+        for entry in DOCUMENTS:
+            query("defaults", profile, documents, work, env, entry)
+
+    explicit_profile, explicit_docs, work, env = scenario("explicit")
+    with (explicit_profile / "recoll.conf").open("a", encoding="utf-8") as config:
+        config.write("epubcatenate = 1\n")
+    shutil.copyfile(documents / EPUB[0].filename, explicit_docs / EPUB[0].filename)
+    if index("explicit", explicit_profile, work, env):
+        for entry in EPUB:
+            query("explicit", explicit_profile, explicit_docs, work, env, entry, member="")
+
+    missing_profile, missing_docs, work, env = scenario("missing")
+    for entry in (TEXT, DOCX):
+        shutil.copyfile(documents / entry.filename, missing_docs / entry.filename)
+    (missing_profile / "mimeconf").write_text(
+        f"[index]\n{DOCX_MIME} = internal xsltproc body word/document.xml {MISSING_STYLESHEET}\n",
+        encoding="ascii",
+    )
+    with (missing_profile / "recoll.conf").open("a", encoding="utf-8") as config:
+        config.write("idxloglevel = 4\nidxlogfilename = stderr\n")
+    if index("missing", missing_profile, work, env, missing=True):
+        query("missing", missing_profile, missing_docs, work, env, TEXT)
+        query("missing", missing_profile, missing_docs, work, env, DOCX, missing=True)
+    return hashes
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--arch", required=True, choices=MACHINES)
+    parser.add_argument("--package", required=True, type=Path, action="append")
+    parser.add_argument("--zip", required=True, type=Path)
+    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--report", required=True, type=Path)
+    parser.add_argument("--timeout", type=int, default=60, help="seconds per Recoll command")
+    args = parser.parse_args()
+    packages = [path.absolute() for path in args.package]
+
+    if len(packages) != 2 or not re.fullmatch(r"[a-fA-F0-9]{64}", args.sha256):
+        parser.error("replay requires two --package directories and a 64-digit --sha256")
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    if any(args.report.resolve().is_relative_to(path.resolve()) for path in packages):
+        parser.error("--report must be outside the package directories")
+
+    checks = []
+    report = {
+        "schema": 1, "arch": args.arch, "zip": str(args.zip.resolve()), "zip_sha256": args.sha256.lower(),
+        "observed_at": datetime.now(timezone.utc).isoformat(), "packages": list(map(str, packages)),
+        "fixtures": {}, "checks": checks,
+    }
+    try:
+        machine = MACHINES[args.arch]
+        require_native_environment(machine)
+        validate_offline_relocations(packages, args.zip, report["zip_sha256"], machine)
+        with tempfile.TemporaryDirectory(prefix="recoll-documents-") as directory:
+            for slot, package in enumerate(packages, start=1):
+                label = f"relocation-{slot}"
+                report["fixtures"][label] = run_documents(
+                    package, Path(directory).resolve() / label, checks, label, args.timeout,
+                )
+    except (OSError, ValueError, BadZipFile, RuntimeError) as exc:
+        report["error"] = str(exc)
+
+    attempted = {row["id"] for row in checks}
+    for slot in (1, 2):
+        for case in CASE_IDS:
+            test_id = f"relocation-{slot}.{case}"
+            if test_id not in attempted:
+                checks.append({"id": test_id, "status": "skip", "reason": "prerequisite failed"})
+    report["counts"] = {
+        status: sum(row["status"] == status for row in checks) for status in ("pass", "fail", "skip")
+    }
+    args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"Windows document replay: {report['counts']} ({args.report})")
+    return int("error" in report or report["counts"]["pass"] != 2 * len(CASE_IDS))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

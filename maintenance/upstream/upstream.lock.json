@@ -32,7 +32,7 @@
     {
       "file": "002-headless-meson.patch",
       "paths": ["src/meson.build"],
-      "rationale": "Select Windows sources and static linkage, link Shlwapi and Pathcch, and keep the retry implementation with the indexer.",
+      "rationale": "Select Windows sources, include paths and static linkage only on Windows, link Shlwapi and Pathcch, and keep the retry implementation with the indexer.",
       "tests": "Configure and compile Windows headless targets on x64 and ARM64. Check recollq and recollindex help and Linux headless compilation.",
       "remove_when": "Upstream supports the same headless targets, dependencies and retry source placement."
     },
@@ -63,6 +63,25 @@
       "rationale": "Exclude POSIX ionice on Windows while keeping the existing Unix implementations.",
       "tests": "Build and start recollindex on Windows and build the Linux indexer.",
       "remove_when": "Upstream provides equivalent platform guards or a supported Windows implementation."
+    },
+    {
+      "file": "007-bundled-python-datadir.patch",
+      "paths": ["src/common/rclutil.cpp"],
+      "rationale": "Discover the relocated Share directory when the Recoll extension runs in the bundled interpreter.",
+      "tests": "Index and query a text fixture with the relocated Windows bundle and CPython extension on both architectures.",
+      "remove_when": "Upstream discovers data relative to the bundled Python executable."
+    },
+    {
+      "file": "008-windows-document-runtime.patch",
+      "paths": [
+        "src/common/rclconfig.cpp",
+        "src/filters/rclppt.py",
+        "src/filters/rclxls.py",
+        "src/python/recoll/recoll/rclconfig.py"
+      ],
+      "rationale": "Resolve the Windows data and configuration stack from the bundle and suppress bytecode writes for Windows filters and legacy Office helpers.",
+      "tests": "Exercise shipped EPUB, XLS and PPT filters, default and explicit configuration, and relocated Windows indexing without writing package files.",
+      "remove_when": "Upstream resolves the Windows bundle configuration and launches its Python filters without bytecode writes."
     }
   ]
 }

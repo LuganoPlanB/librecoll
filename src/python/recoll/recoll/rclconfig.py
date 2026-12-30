@@ -92,18 +92,19 @@ class RclConfig:
             self.datadir = os.environ["RECOLL_DATADIR"]
         else:
             if platsys == "Windows":
-                # Note that this is not guaranteed to work if we come from the Python extension and
-                # not started from a recoll filter. Then we try a guess, which will fail if recoll
-                # is installed in a non-default (or multiple) place.
+                # The bundled module is copied into Share/filters and python/recoll.
+                moduledir = os.path.abspath(os.path.dirname(__file__))
                 dirs = (
-                    os.path.join(os.path.dirname(sys.argv[0]), "..", ".."),
-                    "C:/Program Files (X86)/Recoll/",
-                    "C:/Program Files/Recoll/",
-                    "C:/install/recoll/",
+                    os.path.join(moduledir, ".."),
+                    os.path.join(moduledir, "..", "..", "Share"),
+                    os.path.join(os.path.dirname(sys.argv[0]), "..", "..", "Share"),
+                    "C:/Program Files (X86)/Recoll/Share",
+                    "C:/Program Files/Recoll/Share",
+                    "C:/install/recoll/Share",
                 )
                 for dir in dirs:
-                    if os.path.exists(os.path.join(dir, "Share")):
-                        self.datadir = os.path.join(dir, "Share")
+                    if os.path.isfile(os.path.join(dir, "examples", "recoll.conf")):
+                        self.datadir = os.path.abspath(dir)
                         break
             elif platsys == "Darwin":
                 # On Darwin things are simpler because we don't supply a Python package. We are
@@ -158,6 +159,8 @@ class RclConfig:
         # Additional config directory, overrides system's, overridden by user's
         if "RECOLL_CONFMID" in os.environ:
             self.cdirs.append(os.environ["RECOLL_CONFMID"])
+        if platsys == "Windows":
+            self.cdirs.append(os.path.join(baseconfdir, "windows"))
         self.cdirs.append(baseconfdir)
         # msg("Config dirs: {self.cdirs}")
 

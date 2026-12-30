@@ -1,5 +1,5 @@
 diff --git a/src/meson.build b/src/meson.build
-index d5df5be52e7bea216d42161bc775374af35f6e32..53756a5306f9c89178bbe2b9a15e0e054c3e0f35 100644
+index d5df5be52e7bea216d42161bc775374af35f6e32..9c18bb5e8e5a5308ed9ee1bda0114a2e9e1bfe5b 100644
 --- a/src/meson.build
 +++ b/src/meson.build
 @@ -105,6 +105,12 @@ defineslist =     [
@@ -48,10 +48,11 @@ index d5df5be52e7bea216d42161bc775374af35f6e32..53756a5306f9c89178bbe2b9a15e0e05
      'utils/pathut.cpp',
      'utils/powerstatus.cpp',
      'utils/pxattr.cpp',
-@@ -397,6 +402,20 @@ endif
+@@ -397,7 +402,21 @@ endif
  if host_machine.system() == 'darwin'
      librecoll_sources += 'internfile/finderxattr.cpp'
  endif
+-librecoll_incdir = include_directories(
 +if host_machine.system() == 'windows'
 +    librecoll_sources += [
 +        'windows/execmd_w.cpp',
@@ -66,16 +67,20 @@ index d5df5be52e7bea216d42161bc775374af35f6e32..53756a5306f9c89178bbe2b9a15e0e05
 +        'utils/netcon.cpp',
 +    ]
 +endif
- librecoll_incdir = include_directories(
++librecoll_incdirs = [
      'aspell',
      'bincimapmime',
-@@ -407,20 +426,32 @@ librecoll_incdir = include_directories(
-     'rcldb',
+     'common',
+@@ -408,19 +427,34 @@ librecoll_incdir = include_directories(
      'unac',
      'utils',
-+    'windows',
      'xaposix',
- )
+-)
++]
++if host_machine.system() == 'windows'
++    librecoll_incdirs += 'windows'
++endif
++librecoll_incdir = include_directories(librecoll_incdirs)
  
  if librecoll_needed
 -    librecoll = library(
@@ -112,7 +117,7 @@ index d5df5be52e7bea216d42161bc775374af35f6e32..53756a5306f9c89178bbe2b9a15e0e05
      librecoll_headers = files(
      'common/plaintorich.h',
      'common/rclconfig.h',
-@@ -452,6 +483,7 @@ if get_option('indexer')
+@@ -452,6 +486,7 @@ if get_option('indexer')
  
      recollindex_sources = [
          'index/checkindexed.cpp',
@@ -120,7 +125,7 @@ index d5df5be52e7bea216d42161bc775374af35f6e32..53756a5306f9c89178bbe2b9a15e0e05
          'index/fsindexer.cpp',
          'index/indexer.cpp',
          'index/rclmonprc.cpp',
-@@ -526,7 +558,6 @@ py_mod = import('python')
+@@ -526,7 +561,6 @@ py_mod = import('python')
  python = py_mod.find_installation(
      'python3',
  )

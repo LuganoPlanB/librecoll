@@ -194,6 +194,7 @@ class PristineProbeTests(unittest.TestCase):
                         self.assertNotIn(probe.TEXT_TOKEN, str(fixture))
                         config = (root / "profile/recoll.conf").read_text()
                         self.assertIn(f'cachedir = {(root / "profile/cache").as_posix()}\n', config)
+                        self.assertTrue((root / "profile/cache").is_dir())
                         return subprocess.CompletedProcess(args, 0, b"", b"")
                     self.assertEqual(args[-1], probe.TEXT_TOKEN)
                     output = {
