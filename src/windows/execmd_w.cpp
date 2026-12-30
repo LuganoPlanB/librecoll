@@ -189,11 +189,10 @@ static bool is_exe_base(const string& path)
     {
         std::scoped_lock<std::mutex> lock(exts_mutex);
         if (exts.empty()) {
-            const char *ep = getenv("PATHEXT");
-            if (!ep || !*ep) {
-                ep = ".com;.exe;.bat;.cmd";
+            string eps = wchartoutf8(_wgetenv(L"PATHEXT"));
+            if (eps.empty()) {
+                eps = ".com;.exe;.bat;.cmd";
             }
-            string eps(ep);
             trimstring(eps, ";");
             stringToTokens(eps, exts, ";");
         }
@@ -290,6 +289,7 @@ public:
     int              m_timeoutMs{1000};
     int m_rlimit_as_mbytes{0};
     int m_flags;
+    bool m_executableNotFound{false};
     
     // We need buffered I/O for getline. The Unix version uses netcon's
     string m_buf;       // Buffer. Only used when doing getline()s
@@ -491,8 +491,8 @@ bool ExecCmd::which(const string& cmd, string& exe, const char* path)
     } else {
         std::scoped_lock<std::mutex> lock(path_mutex);
         if (s_pathelts.empty()) {
-            const char *ep = getenv("PATH");
-            make_path_vec(ep, s_pathelts);
+            string pathenv = wchartoutf8(_wgetenv(L"PATH"));
+            make_path_vec(pathenv.c_str(), s_pathelts);
         }
         pep = &s_pathelts;
     }
@@ -788,6 +788,7 @@ errout:
 int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_input,bool has_output)
 {
     std::scoped_lock<std::mutex> lock(o_mutex);
+    m->m_executableNotFound = false;
     { // Debug and logging
         string command = cmd + " ";
         for (const auto& arg: args) {
@@ -820,6 +821,10 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
     }
     
     string cmdline = argvToCmdLine(cmd, args);
+    auto wcmdline = utf8towchar(cmdline);
+    auto workdir = m->m_workDir.empty() ? nullptr : utf8towchar(m->m_workDir);
+    if (cmd.empty() || !wcmdline || (!m->m_workDir.empty() && !workdir))
+        return -1;
 
     HANDLE hInputRead;
     HANDLE hOutputWrite;
@@ -861,8 +866,6 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
         flags |= CREATE_SUSPENDED;
     // Create the child process. 
     LOGDEB("ExecCmd:startExec: cmdline [" << cmdline << "]\n");
-    auto wcmdline = utf8towchar(cmdline);
-    auto workdir = utf8towchar(m->m_workDir);
     bSuccess = CreateProcessW(NULL,         // app name
                               wcmdline.get(),     // command line
                               NULL,         // process security attributes
@@ -870,11 +873,16 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
                               TRUE,         // handles are inherited
                               flags,        // creation flags
                               envir,        // Merged environment
-                              m->m_workDir.empty() ? NULL : workdir.get(),
+                              workdir.get(),
                               &siStartInfo, // STARTUPINFO pointer
                               &m->m_piProcInfo); // PROCESS_INFORMATION
     if (!bSuccess) {
+        DWORD error = GetLastError();
         printError("ExecCmd::doexec: CreateProcess");
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+            DWORD attrs = workdir ? GetFileAttributesW(workdir.get()) : FILE_ATTRIBUTE_DIRECTORY;
+            m->m_executableNotFound = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
+        }
     } else if (m->m_job &&
                (!AssignProcessToJobObject(m->m_job, m->m_piProcInfo.hProcess) ||
                 ResumeThread(m->m_piProcInfo.hThread) == DWORD(-1))) {
@@ -1265,6 +1273,10 @@ int ExecCmd::status_exitstatus(int status)
     return status;
 }
 
+bool ExecCmd::executableNotFound() const
+{
+    return m->m_executableNotFound;
+}
 
 ///////////// ReExec class methods. 
 ReExec::ReExec(int argc, char *args[])

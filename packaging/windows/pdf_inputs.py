@@ -6,12 +6,12 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tarfile
 import tempfile
 import urllib.request
 
+from native_link import link_helper
 from pristine_probe import MACHINES
 
 
@@ -65,10 +65,7 @@ def build_streaming_pdfdetach(source, version, compiler, sdk, work, output):
         sdk / "lib/libpoppler.dll.a", "-Wl,-Bstatic", "-lunwind", "-Wl,-Bdynamic", "-lshell32",
         "-o", output,
     ]
-    result = subprocess.run(command, cwd=work, capture_output=True, timeout=180, check=False)
-    if result.returncode:
-        detail = result.stderr.decode("utf-8", "replace")
-        raise ValueError(f"streaming pdfdetach failed to build:\n{detail[-4096:]}")
+    return link_helper(command, work, label="streaming pdfdetach", extra_roots={"poppler-sdk": sdk})
 
 
 def input_path(pin, directory):

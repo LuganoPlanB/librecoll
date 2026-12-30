@@ -15,8 +15,10 @@ import tempfile
 from zipfile import BadZipFile, ZipFile
 
 from archive_inputs import ARCHIVE_TOOLS, SEVENZIP, SEVENZIP_NOTICES, archive_pins, build_sevenzip
+from distribution_source import copy_msys_source_notices, source_pins, stage_nested_notices
 from document_inputs import DOCUMENT_TOOLS, build_unrtf, document_pins, extract_from_source, stage_pyyaml
 from media_inputs import IMAGE_DISPATCH, IMAGE_HANDLER, IMAGE_MIMES, media_pins
+from native_provenance import stage_native_provenance
 from pristine_probe import INDEX, MACHINES, PYTHON_MODULES, PYTHON_SOURCE, QUERY, archive_members, pe_machine
 from pdf_inputs import POPPLER, POPPLER_TOOLS, build_streaming_pdfdetach, pins_for, verified_input
 
@@ -245,6 +247,7 @@ def stage_poppler(package, inputs, scratch, source, arch, tar, machine, readobj,
         installed_licenses = extracted / "share/licenses"
         if installed_licenses.is_dir():
             shutil.copytree(installed_licenses, notice, dirs_exist_ok=True)
+        copy_msys_source_notices(expanded / ".PKGINFO", notice)
         bindir = extracted / "bin"
         if bindir.is_dir():
             dlls = dlls_at(bindir)
@@ -264,8 +267,8 @@ def stage_poppler(package, inputs, scratch, source, arch, tar, machine, readobj,
 
     binary_dir = scratch / "poppler-poppler" / prefix / "bin"
     built = scratch / "pdfdetach.exe"
-    build_streaming_pdfdetach(source_archive, poppler["version"], compiler,
-                              binary_dir.parent, scratch / "pdfdetach-build", built)
+    link_inputs = build_streaming_pdfdetach(source_archive, poppler["version"], compiler,
+                                            binary_dir.parent, scratch / "pdfdetach-build", built)
     shutil.copyfile(built, binary_dir / built.name)
     shutil.copyfile(compiler.parent.parent / "LICENSE.TXT", licenses / "poppler/LLVM-runtime.txt")
     seeds = [binary_dir / name for name in POPPLER_TOOLS]
@@ -291,7 +294,7 @@ def stage_poppler(package, inputs, scratch, source, arch, tar, machine, readobj,
     }
     return (
         {**poppler, "archives": target["archives"], "publisher_index": target["publisher_index"],
-         "streaming_pdfdetach": {"compiler": compiler_pin, "source": poppler["source"]},
+         "streaming_pdfdetach": {"compiler": compiler_pin, "source": poppler["source"], "link_inputs": link_inputs},
          "resources": resources},
         {name: {"imports": dependencies, "archive": origins[name.casefold()]}
          for name, dependencies in imports.items()},
@@ -305,6 +308,7 @@ def stage_lxml(inputs, interpreter, arch, machine, readobj):
     site = interpreter / "Lib/site-packages"
     site.mkdir(parents=True)
     dist_info = f"lxml-{lxml['version']}.dist-info"
+    members = []
     with ZipFile(wheel) as archive:
         for member in archive_members(archive):
             if member.filename.split("/")[0] not in ("lxml", dist_info):
@@ -314,6 +318,7 @@ def stage_lxml(inputs, interpreter, arch, machine, readobj):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(member) as original, path.open("xb") as copy:
                     shutil.copyfileobj(original, copy)
+                members.append((INTERPRETER / path.relative_to(interpreter)).as_posix())
     if len(list((site / "lxml").glob("etree.cp311-win_*.pyd"))) != 1:
         raise ValueError(f"{wheel.name}: missing CPython 3.11 etree extension")
     imports = {}
@@ -326,7 +331,7 @@ def stage_lxml(inputs, interpreter, arch, machine, readobj):
             if dependency not in available and not is_windows_dll(dependency):
                 raise ValueError(f"{path.name}: unresolved lxml dependency {dependency}")
         imports[path.relative_to(interpreter).as_posix()] = dependencies
-    return {**lxml, "wheel": pin}, imports
+    return {**lxml, "wheel": pin, "members": sorted(members)}, imports
 
 
 def extract_document_compiler(inputs, scratch, arch, tar):
@@ -386,7 +391,7 @@ def stage_documents(package, interpreter, inputs, pdf_inputs, scratch, source, a
     iconv_root = scratch / "unrtf-iconv"
     iconv_root.mkdir()
     run_tar(tar, "-xf", iconv_archive, "-C", iconv_root, f"{prefix}/include/iconv.h", f"{prefix}/lib/libiconv.a")
-    build_unrtf(unrtf_root, compiler, iconv_root / prefix, bin_dir / "unrtf.exe")
+    link_inputs = build_unrtf(unrtf_root, compiler, iconv_root / prefix, bin_dir / "unrtf.exe")
 
     yaml_source = verified_input(lock["pyyaml"]["source"], inputs)
     stage_pyyaml(yaml_source, lock["pyyaml"]["version"], interpreter / "Lib/site-packages")
@@ -400,8 +405,16 @@ def stage_documents(package, interpreter, inputs, pdf_inputs, scratch, source, a
 
     return {
         "antiword": {**lock["antiword"], "archive": target["antiword"]},
-        "unrtf": {**lock["unrtf"], "compiler": toolchain, "static_iconv": iconv_pin},
+        "unrtf": {**lock["unrtf"], "compiler": toolchain, "static_iconv": iconv_pin, "link_inputs": link_inputs},
         "pyyaml": lock["pyyaml"],
+        "owners": {
+            path.relative_to(package).as_posix(): (
+                "pyyaml" if not path.is_relative_to(prefixes) else
+                "antiword" if "antiword" in path.relative_to(prefixes).as_posix().casefold() else "unrtf"
+            )
+            for directory in (prefixes, interpreter / "Lib/site-packages/yaml")
+            for path in sorted(directory.rglob("*")) if path.is_file()
+        },
         "resources": {
             path.relative_to(package).as_posix(): sha256(path)
             for directory in (prefixes, interpreter / "Lib/site-packages/yaml")
@@ -431,7 +444,8 @@ def stage_archives(package, interpreter, inputs, scratch, arch, machine, readobj
     resources = {
         (ARCHIVE_TOOLS / notice).as_posix(): sha256(tools / notice) for notice in SEVENZIP_NOTICES
     }
-    for pin in python.values():
+    owners = dict.fromkeys([*binaries, *resources], "7zip")
+    for component, pin in python.items():
         wheel = verified_input(pin["wheel"], inputs)
         with ZipFile(wheel) as archive:
             for member in archive_members(archive):
@@ -444,6 +458,7 @@ def stage_archives(package, interpreter, inputs, scratch, arch, machine, readobj
                 with archive.open(member) as stream, path.open("xb") as target:
                     shutil.copyfileobj(stream, target)
                 relative = path.relative_to(package).as_posix()
+                owners[relative] = component
                 if path.suffix.casefold() in PE_SUFFIXES:
                     imports = read_imports(path, machine, readobj)
                     for dependency in imports:
@@ -452,7 +467,7 @@ def stage_archives(package, interpreter, inputs, scratch, arch, machine, readobj
                     binaries[relative] = {"imports": imports, "sha256": sha256(path)}
                 else:
                     resources[relative] = sha256(path)
-    return {"7zip": {**sevenz, "build": build}, "python": python, "resources": resources}, binaries
+    return {"7zip": {**sevenz, "build": build}, "python": python, "resources": resources, "owners": owners}, binaries
 
 
 def stage_media(package, interpreter, inputs, source, arch, machine, readobj):
@@ -460,6 +475,7 @@ def stage_media(package, interpreter, inputs, source, arch, machine, readobj):
     site = interpreter / "Lib/site-packages"
     resources = {}
     binaries = {}
+    owners = {}
     interpreter_dlls = dlls_at(interpreter)
     for name, pin in pins.items():
         wheel = verified_input(pin["wheel"], inputs)
@@ -482,6 +498,7 @@ def stage_media(package, interpreter, inputs, source, arch, machine, readobj):
                 with archive.open(member) as original, path.open("xb") as target:
                     shutil.copyfileobj(original, target)
                 relative = path.relative_to(package).as_posix()
+                owners[relative] = name
                 if path.suffix.casefold() == ".pyd":
                     if name != "pillow":
                         raise ValueError(f"{wheel.name}: unexpected native extension {member.filename}")
@@ -521,11 +538,11 @@ def stage_media(package, interpreter, inputs, source, arch, machine, readobj):
     mimeconf.write_text(config, encoding="utf-8", newline="\n")
     for resource in (mimeconf, *(filters / name for name in (*adapters, IMAGE_DISPATCH, "rclaudio.py"))):
         resources[resource.relative_to(package).as_posix()] = sha256(resource)
-    return {"python": pins, "resources": resources}, binaries
+    return {"python": pins, "resources": resources, "owners": owners}, binaries
 
 
 def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_inputs, archive_inputs, media_inputs,
-                  output, arch, readobj, tar):
+                  output, arch, readobj, tar, crt_version=None, crt_terms=None, crt_redist_list=None):
     lock = json.loads(LOCK.read_bytes())
     pin = lock["targets"][arch]["embedded"]
     machine = MACHINES[arch]
@@ -554,6 +571,10 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
         python_api = package / PYTHON_MODULES
         python_api.mkdir(parents=True)
         extract_python(embedded, pin, interpreter)
+        embedded_members = [
+            path.relative_to(package).as_posix() for path in sorted(interpreter.iterdir())
+            if path.name != "python311._pth"
+        ]
 
         python_dlls = dlls_at(interpreter)
         if python_dlls.keys() & native_dlls.keys():
@@ -576,6 +597,11 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
             shutil.copyfile(module, python_api / module.name)
 
         stage_configuration(source, package)
+        recoll_members = {
+            path.relative_to(package).as_posix()
+            for path in (*(package / "Share/examples").rglob("*"), *interpreter.parent.iterdir(), *python_api.glob("*.py"))
+            if path.is_file()
+        }
         compiler, cpp_compiler, compiler_pin = extract_document_compiler(doc_inputs, Path(scratch), arch, tar)
         poppler, poppler_imports = stage_poppler(
             package, pdf_inputs, Path(scratch), source, arch, tar, machine, readobj, cpp_compiler, compiler_pin,
@@ -588,13 +614,22 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
             package, interpreter, archive_inputs, Path(scratch), arch, machine, readobj,
         )
         media, media_binaries = stage_media(package, interpreter, media_inputs, source, arch, machine, readobj)
+        stage_nested_notices(package, "core", source)
         shutil.copytree(source / "docs", package / "docs")
         shutil.copyfile(source / "src/COPYING", package / "COPYING.txt")
         shutil.copyfile(source / "packaging/windows/RUNTIME.md", package / "README-windows-build.txt")
         shutil.copyfile(magic, package / "Share/magic.mgc")
+        providers = (
+            {name: "vcpkg" for name in vcpkg_dlls} |
+            {name: "msvc-redist" for name in crt_dlls} |
+            {path.name.casefold(): "cpython-embedded" for path in python_seeds} |
+            {name.casefold(): "lxml-wheel" for name in lxml_imports}
+        )
         evidence = {
             "architecture": arch, "machine": f"0x{machine:04x}",
+            "source": source_pins(source),
             "cpython": {"version": lock["version"], **lock["targets"][arch]},
+            "cpython_members": embedded_members,
             "vcpkg_baseline": vcpkg_baseline,
             "libmagic_database": {"vcpkg_path": magic.relative_to(installed).as_posix(), "sha256": sha256(magic)},
             "poppler": poppler,
@@ -603,7 +638,10 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
             "archives": archives,
             "media": media,
             "pe": {
-                (Path(prefix) / name).as_posix(): {"imports": imports, "sha256": sha256(package / prefix / name)}
+                (Path(prefix) / name).as_posix(): {
+                    "imports": imports, "sha256": sha256(package / prefix / name),
+                    "provider": providers.get(name.casefold(), "recoll-build"),
+                }
                 for prefix, rows in (
                     ("", cli_imports), (INTERPRETER, python_imports | lxml_imports), (PYTHON_MODULES, extension_imports),
                 )
@@ -616,8 +654,20 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
         evidence["pe"].update(document_binaries)
         evidence["pe"].update(archive_binaries)
         evidence["pe"].update(media_binaries)
+        evidence["native"] = stage_native_provenance(
+            package, installed, crt, crt_version, crt_terms, crt_redist_list, evidence["pe"],
+            evidence["libmagic_database"],
+        )
         from capability_assets import stage_capabilities
         evidence["capabilities"] = stage_capabilities(package, Path(scratch), source, arch, evidence)
+        recoll_members.update(evidence["capabilities"]["resources"])
+        recoll_members.update(("COPYING.txt", "README-windows-build.txt", "runtime-inputs.json",
+                               (INTERPRETER / "python311._pth").as_posix()))
+        recoll_members.update(path.relative_to(package).as_posix() for path in (package / "docs").rglob("*")
+                              if path.is_file())
+        recoll_members.update(f"Share/filters/{name}" for name in (IMAGE_HANDLER, "rclbundleocr.py")
+                              if (package / "Share/filters" / name).is_file())
+        evidence["recoll_members"] = sorted(recoll_members)
         (package / "runtime-inputs.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
         package.rename(output)
 
@@ -628,6 +678,9 @@ def main():
     for name in ("source", "build", "installed", "crt", "embedded", "pdf-inputs", "doc-inputs",
                  "archive-inputs", "media-inputs", "output", "readobj", "tar"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--crt-version")
+    parser.add_argument("--crt-terms", type=Path)
+    parser.add_argument("--crt-redist-list", type=Path)
     args = parser.parse_args()
     paths = {key: value.resolve() if isinstance(value, Path) else value for key, value in vars(args).items()}
     try:

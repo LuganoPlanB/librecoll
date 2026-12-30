@@ -13,6 +13,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 if sys.flags.isolated and __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from distribution_source import source_pins, stage_nested_notices
+from native_link import link_helper
 from document_inputs import document_pins, extract_from_source
 from ocr_pack import copy_notices, extract_package
 from pdf_inputs import acquire_pins, verified_input
@@ -39,10 +41,10 @@ def manifest_path(pack):
     return ROOTS[pack] / "pack-inputs.json"
 
 
-def inputs_for(lock, pack, arch):
+def inputs_for(lock, pack, arch, host=None):
     if pack == "chm":
         python = json.loads(PYTHON_LOCK.read_bytes())["targets"][arch]["development"]
-        _, _, compiler = document_pins(arch)
+        _, _, compiler = document_pins(arch, host)
         return {"cpython_development": python, "compiler": compiler}
     component = lock["packs"][pack]
     target = lock["targets"][arch]
@@ -77,14 +79,12 @@ def stage_chm(root, scratch, inputs, pins, arch, machine, readobj, tar):
     module = root / CHM_MODULE
     module.parent.mkdir()
     units = ("swig_chm.c", "chm_lib.c", "lzx.c")
-    result = subprocess.run([
+    link_inputs = link_helper([
         compiler, "-shared", "-O2", "-DSWIG_COBJECT_TYPES", "-Dffs=__builtin_ffs",
         "-Wl,--no-insert-timestamp", f"-ffile-prefix-map={SOURCE}=.",
         "-I", "cpython/include", *(module_source / unit for unit in units),
         sdk / "libs/python311.lib", "-o", module,
-    ], cwd=scratch, capture_output=True, timeout=180, check=False)
-    if result.returncode:
-        raise ValueError(f"CHM bindings failed to build:\n{result.stderr[-4096:].decode('utf-8', 'replace')}")
+    ], scratch, label="CHM bindings", extra_roots={"cpython-development": sdk})
     imports = copy_closure([module], module.parent, {}, {"python311.dll"}, machine=machine, readobj=readobj)
     if "python311.dll" not in imports[module.name]:
         raise ValueError("CHM binding does not import the CPython 3.11 ABI")
@@ -94,10 +94,12 @@ def stage_chm(root, scratch, inputs, pins, arch, machine, readobj, tar):
     notice.mkdir()
     for name in ("AUTHORS", "COPYING", "README-RECOLL.txt"):
         shutil.copyfile(source / name, notice / name)
+    shutil.copyfile(compiler.parent.parent / "LICENSE.TXT", notice / "LLVM-runtime.txt")
     pins["local_source"] = {
         (CHM_SOURCE / "recollchm" / name).as_posix(): sha256(module_source / name)
         for name in sorted((*units, "chm_lib.h", "lzx.h", "swig_chm.i"))
     }
+    pins["link_inputs"] = link_inputs
     return {CHM_MODULE: imports[module.name]}
 
 
@@ -110,6 +112,7 @@ def stage_commands(root, scratch, inputs, pins, lock, pack, arch, machine, reado
     binary_dir.mkdir(exist_ok=True)
     (root / "licenses").mkdir()
     providers = {}
+    origins = {}
     installed = {}
     for name, pin in pins["binaries"].items():
         expanded = scratch / name
@@ -122,6 +125,7 @@ def stage_commands(root, scratch, inputs, pins, lock, pack, arch, machine, reado
         if providers.keys() & dlls.keys():
             raise ValueError(f"{name}: competing DLL providers for {pack}")
         providers.update(dlls)
+        origins.update({dll: name for dll in dlls})
 
     for pin in pins["sources"].values():
         verified_input(pin, inputs)
@@ -141,10 +145,12 @@ def stage_commands(root, scratch, inputs, pins, lock, pack, arch, machine, reado
         }, root / "licenses" / provider)
 
     seeds = [installed[provider] / "bin" / name for name in programs]
+    origins.update({name: provider for name in programs})
     imports = copy_closure(seeds, binary_dir, providers, (), machine=machine, readobj=readobj)
     for name in programs:
         stage_utf8_manifest(binary_dir / name, SOURCE, readobj, allow_version=pack == "wordperfect")
-    return {binary_dir.relative_to(root) / name: dlls for name, dlls in imports.items()}
+    return {binary_dir.relative_to(root) / name: {"imports": dlls, "archive": origins[name.casefold()]}
+            for name, dlls in imports.items()}
 
 
 def build(inputs, output, lock, pack, arch, readobj, tar):
@@ -159,16 +165,19 @@ def build(inputs, output, lock, pack, arch, readobj, tar):
         root = package / ROOTS[pack]
         root.mkdir(parents=True)
         if pack == "chm":
-            imports = stage_chm(root, scratch, inputs, pins, arch, machine, readobj, tar)
+            imports = {path: {"imports": dlls} for path, dlls in
+                       stage_chm(root, scratch, inputs, pins, arch, machine, readobj, tar).items()}
+            stage_nested_notices(package, "chm", SOURCE)
         else:
             imports = stage_commands(root, scratch, inputs, pins, lock, pack, arch, machine, readobj, tar)
 
         evidence = {
             "schema": 1, "pack": pack, "version": lock["packs"][pack]["version"],
             "architecture": arch, "machine": f"0x{machine:04x}", "inputs": pins,
+            "source": source_pins(SOURCE),
             "pe": {
-                (ROOTS[pack] / path).as_posix(): {"imports": dlls, "sha256": sha256(root / path)}
-                for path, dlls in sorted(imports.items())
+                (ROOTS[pack] / path).as_posix(): {**record, "sha256": sha256(root / path)}
+                for path, record in sorted(imports.items())
             },
             "resources": {
                 path.relative_to(package).as_posix(): sha256(path)

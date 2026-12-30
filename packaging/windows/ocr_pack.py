@@ -10,6 +10,7 @@ import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from distribution_source import copy_msys_source_notices, source_pins
 from pdf_inputs import acquire_pins, verified_input
 from pristine_probe import MACHINES
 from stage_runtime import copy_closure, dlls_at, run_tar, sha256, stage_utf8_manifest
@@ -52,6 +53,7 @@ def copy_notices(expanded, installed, notice):
     shutil.copyfile(expanded / ".PKGINFO", notice / "PACKAGE.txt")
     if (installed / "share/licenses").is_dir():
         shutil.copytree(installed / "share/licenses", notice, dirs_exist_ok=True)
+    copy_msys_source_notices(expanded / ".PKGINFO", notice)
 
 
 def stage(inputs, dest, scratch, lock, arch, readobj, tar):
@@ -93,6 +95,7 @@ def stage(inputs, dest, scratch, lock, arch, readobj, tar):
 
     evidence = {
         "schema": 1, "architecture": arch, "machine": f"0x{machine:04x}",
+        "source": source_pins(Path(__file__).resolve().parents[2]),
         "engine_version": lock["engine_version"], "targets": target, "languages": lock["languages"],
         "pe": {
             (PACK / "bin" / name).as_posix(): {

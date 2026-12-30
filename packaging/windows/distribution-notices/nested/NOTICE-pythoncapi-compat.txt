@@ -1,0 +1,16 @@
+// Header file providing new C API functions to old Python versions.
+// Python 3.6 or newer is required.
+//
+// File distributed under the Zero Clause BSD (0BSD) license.
+// Copyright Contributors to the pythoncapi_compat project.
+//
+// Homepage:
+// https://github.com/python/pythoncapi_compat
+//
+// Latest version:
+// https://raw.githubusercontent.com/python/pythoncapi-compat/main/pythoncapi_compat.h
+//
+// This file was vendored from the following commit:
+// https://github.com/python/pythoncapi-compat/commit/b4cf22061a629428ceb19927f903732b8c20ef87
+//
+// SPDX-License-Identifier: 0BSD

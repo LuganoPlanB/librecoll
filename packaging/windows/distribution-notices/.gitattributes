@@ -1,0 +1,2 @@
+# Preserve the publisher bytes recorded in distribution-sources.lock.json.
+* -text

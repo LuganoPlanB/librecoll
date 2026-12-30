@@ -1,0 +1,83 @@
+{
+  "architecture": "x86_64",
+  "artifact_source": {
+    "base_revision": "46e5f1e44fbb50183862112cec8914aa8635a9ff",
+    "patch_series_sha256": "4ec59fc28c3c86fe953b9666d67350851c84e5de7b4a0318bb65c4d5594f9267",
+    "tree": "f7f8622381577f6ac809ab5fb62dda60d2f840a0",
+    "upstream_commit": "9e09907fb6e7c8de945e5538c64de9c66997e238",
+    "upstream_tree": "8966768b62db81ef6ba95cdce3096a7326f9eafe"
+  },
+  "configuration": {
+    "minimal_packs": [
+      "core"
+    ],
+    "profiles": "writable external directories",
+    "standard_packs": [
+      "core",
+      "ocr",
+      "chm",
+      "djvu",
+      "wordperfect"
+    ]
+  },
+  "fulfillment": {
+    "companion_notices": {
+      "file": "fulfillment/j1-supplemental-notices.zip",
+      "sha256": "6ec160ba5dff76df2004c0df0dd0b6aa0913e7d136380d20aee43342e37afabb"
+    },
+    "exact_source_archive": {
+      "file": "fulfillment/librecoll-f7f8622381577f6ac809ab5fb62dda60d2f840a0.tar.gz",
+      "sha256": "80ad96311953d196f58fffb1772a56eb321f3f7809674593c142bc2763ac702a"
+    },
+    "source_candidate_diff": {
+      "file": "provenance/candidate.diff",
+      "sha256": "bfa0226734838aeb4d4ad524b25150a0bb5df1015e66929aa7079a667fb083da"
+    }
+  },
+  "packages": {
+    "chm": {
+      "file": "recoll-headless-windows-specialist-chm-x86_64.zip",
+      "members": 13,
+      "sha256": "e96a8395569037983a5db19511dcf40934957d5a826dd8e160bda0396360f3b2"
+    },
+    "core": {
+      "file": "recoll-headless-windows-x86_64.zip",
+      "members": 1578,
+      "sha256": "bf72550f2d552ef538508a73e94d048b43b823ffa6d0e418017fe772fd7d24e7"
+    },
+    "djvu": {
+      "file": "recoll-headless-windows-specialist-djvu-x86_64.zip",
+      "members": 21,
+      "sha256": "3bb267d8127afd8682beaed47478e5410f7a5c65a33a4201be892aa808897753"
+    },
+    "ocr": {
+      "file": "recoll-headless-windows-ocr-x86_64.zip",
+      "members": 134,
+      "sha256": "014b48b13198b82347636b3e370e12a773b10d889f9ec6d5ccd741371e33aa40"
+    },
+    "wordperfect": {
+      "file": "recoll-headless-windows-specialist-wordperfect-x86_64.zip",
+      "members": 19,
+      "sha256": "84335a6deb8e67a312b6ee8e6f241cfc81865c4ba25e22cecd3fed6df7626d70"
+    }
+  },
+  "python_version": "3.11.9",
+  "review": {
+    "distribution_lock_sha256": "4629772f7d9ca9dff2a2387ab798426123a64020c260b5f5deed666b44abdf56",
+    "native_builds": {
+      "first_receipt_sha256": "bf01c50a1a02fd8e1e0e2d1553ca3b167ca822dd271ca5b34d6f46e93e7e761c",
+      "input_lock_sha256": "82b3fbe81d4b287448b8e855c9d9496158db36ae79a883240c8428888815c5af",
+      "rebuilt_receipt_sha256": "46d0d38b9201859c21a964822252a9bbba1f1605111aed6d896a817c3fd41757"
+    },
+    "review_lock_sha256": "be4404b1242b5ea8df113512c56e75b9e99a35efefba03d4ff1b051ce596ced8",
+    "status": "reviewed-worktree"
+  },
+  "schema": 1,
+  "schemas": {
+    "capabilities": 1,
+    "consumption_report": 1,
+    "distribution_lock": 1,
+    "sbom": "CycloneDX 1.6"
+  },
+  "workspace_artifact": "artifacts/librecoll/windows-x86_64/f7f8622381577f6ac809ab5fb62dda60d2f840a0"
+}

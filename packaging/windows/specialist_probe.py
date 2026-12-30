@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import hashlib
 from itertools import combinations
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -40,6 +41,7 @@ MISSING = {
 }
 QUERIES = {fixture.token: fixture.id for fixture in (CHM, DJVU, DJVU_TITLE, WPD, MAIL, TEXT)}
 CASE_IDS = ("index", "missing-helpers", *QUERIES.values())
+CORE_CASE_IDS = (*CASE_IDS, "broken-helper")
 CHM_LIMIT_CASES = {
     "system": ("filtermaxexpandedkbs = 1", "CHM object exceeds expanded-byte limit"),
     "topics": ("filtermaxexpandedkbs = 1", "CHM object exceeds expanded-byte limit"),
@@ -176,6 +178,36 @@ def run_specialist(package, root, checks, label, timeout, *, enabled):
     return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(documents.iterdir())}
 
 
+def run_broken_helper(package, root, checks, timeout):
+    root.mkdir()
+    profile, documents, work, env = isolated_profile(root, package)
+    generate_specialist_documents(documents)
+    helpers = root / "München helpers"
+    invalid = helpers / "wpd/wpd2html.exe"
+    invalid.parent.mkdir(parents=True)
+    invalid.write_bytes(b"intentional invalid WordPerfect executable\n")
+    env["PATH"] = str(helpers) + os.pathsep + env["PATH"]
+    with (profile / "recoll.conf").open("a", encoding="utf-8") as file:
+        file.write("idxloglevel = 4\nidxlogfilename = stderr\n")
+    row = {"id": "core-only.broken-helper", "argv": list(map(str, [
+        package / INDEX, "-c", profile, "-i", documents / WPD.filename,
+    ])), "exit": None}
+    try:
+        result = run_bounded(row["argv"], cwd=work, env=env, timeout=timeout)
+        row.update(exit=result.returncode, stdout=result.stdout.decode("utf-8", "replace"),
+                   stderr=result.stderr.decode("utf-8", "replace"))
+        report = profile / "cache/missing"
+        row["missing_report"] = report.read_text(encoding="utf-8").splitlines() if report.exists() else []
+        if (result.returncode not in (0, 1) or "RECFILTERROR WORKER external filter failed" not in row["stderr"]
+                or not re.search(r"CreateProcess : err: (?:193|216)\s*$", row["stderr"], re.MULTILINE)
+                or any(line.startswith("wpd/wpd2html (") for line in row["missing_report"])):
+            raise ValueError("a malformed executable on the Unicode PATH did not produce the expected worker error")
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        row["error"] = str(exc)
+    row["status"] = "fail" if "error" in row else "pass"
+    checks.append(row)
+
+
 def run_specialist_limits(package, root, checks, label, timeout):
     root.mkdir()
     hashes = {}
@@ -282,17 +314,19 @@ def main():
                     report["limit_fixtures"][label] = run_specialist_limits(
                         package, Path(temporary) / f"{label}-limits", checks, label, args.timeout,
                     )
+                else:
+                    run_broken_helper(package, Path(temporary) / "broken-helper", checks, args.timeout)
     except (OSError, ValueError, TypeError, KeyError, BadZipFile) as exc:
         report["error"] = str(exc)
     attempted = {row["id"] for row in checks}
     for label in labels:
-        for case in CASE_IDS if label == "core-only" else (*CASE_IDS, *LIMIT_CASE_IDS):
+        for case in CORE_CASE_IDS if label == "core-only" else (*CASE_IDS, *LIMIT_CASE_IDS):
             test_id = f"{label}.{case}"
             if test_id not in attempted:
                 checks.append({"id": test_id, "status": "skip", "reason": "prerequisite failed"})
     report["counts"] = {status: sum(row["status"] == status for row in checks) for status in ("pass", "fail", "skip")}
     args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    expected_checks = len(labels) * len(CASE_IDS) + len(args.package) * len(LIMIT_CASE_IDS)
+    expected_checks = len(CORE_CASE_IDS) + len(args.package) * (len(CASE_IDS) + len(LIMIT_CASE_IDS))
     return int("error" in report or report["counts"]["pass"] != expected_checks)
 
 

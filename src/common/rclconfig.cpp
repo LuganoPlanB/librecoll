@@ -2178,10 +2178,12 @@ string RclConfig::findFilter(const string &icmd) const
     if (path_isabsolute(icmd))
         return icmd;
 
+#ifdef _WIN32
+    string PATH = MedocUtils::wchartoutf8(_wgetenv(L"PATH"));
+#else
     const char *cp = getenv("PATH");
-    if (!cp) //??
-        cp = "";
-    string PATH(cp);
+    string PATH(cp ? cp : "");
+#endif
 
     // For historical reasons: check in personal config directory
     PATH = getConfDir() + path_PATHsep() + PATH;
@@ -2204,9 +2206,16 @@ string RclConfig::findFilter(const string &icmd) const
     }
 
     // Prepend possible environment variable
+#ifdef _WIN32
+    string envfilters = MedocUtils::wchartoutf8(_wgetenv(L"RECOLL_FILTERSDIR"));
+    if (!envfilters.empty()) {
+        PATH = envfilters + path_PATHsep() + PATH;
+    }
+#else
     if ((cp = getenv("RECOLL_FILTERSDIR"))) {
         PATH = string(cp) + path_PATHsep() + PATH;
-    } 
+    }
+#endif
 
     string cmd;
     if (ExecCmd::which(icmd, cmd, PATH.c_str())) {

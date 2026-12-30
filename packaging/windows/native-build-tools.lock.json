@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "meson": {
+    "version": "1.7.2",
+    "publisher": "https://pypi.org/pypi/meson/1.7.2/json",
+    "wheel": {
+      "url": "https://files.pythonhosted.org/packages/e5/2b/46bda4ef5a7ae4135dbfe27fc0368c44e5a349a897a54fdf2cedb8dcb66e/meson-1.7.2-py3-none-any.whl",
+      "sha256": "82c6818dc81743c96de3a458f06175776ebfde4081195ea31ea6971838f25e38"
+    }
+  },
+  "ninja": {
+    "version": "1.13.2",
+    "publisher": "https://pypi.org/pypi/ninja/1.13.2/json",
+    "x86_64": {
+      "url": "https://files.pythonhosted.org/packages/3f/dd/3766b5f4d32e8a9b97d195496b0b01fbbe2e1a41669dab0cd6492a6ce199/ninja-1.13.2-py3-none-win_amd64.whl",
+      "sha256": "1293f4078278b70d0ee4b6cc8f3a9e030656c9b2f59909970343c4fe76070118",
+      "executable": "ninja-1.13.2.data/scripts/ninja.exe"
+    },
+    "arm64": {
+      "url": "https://files.pythonhosted.org/packages/b7/8d/59a31fa508070d042571d9d226b541a21000756817313f397da22287ad34/ninja-1.13.2-py3-none-win_arm64.whl",
+      "sha256": "1db9852e528efa7702f5123969f86678663e46d57ff28ab13f5fd84d64a85fb1",
+      "executable": "ninja-1.13.2.data/scripts/ninja.exe"
+    }
+  }
+}

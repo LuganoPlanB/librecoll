@@ -40,13 +40,23 @@ class DocumentAssetsTests(unittest.TestCase):
         for name in ("recoll.conf", "mimeconf", "mimeview"):
             self.assertEqual((self.share / "examples/windows" / name).read_bytes(),
                              (SOURCE / "src/windows" / name).read_bytes())
-        for name in ("conftree.py", "rclconfig.py"):
+        compatibility = {"conftree.py", "rclconfig.py"}
+        for name in compatibility:
             destination = self.filters / name
+            module = SOURCE / "src/python/recoll/recoll" / name
+            source_filter = SOURCE / "src/filters" / name
+            if source_filter.is_symlink():
+                self.assertEqual(source_filter.resolve(), module)
+            else:
+                target = Path(source_filter.read_text(encoding="utf-8"))
+                self.assertFalse(target.is_absolute())
+                self.assertEqual((source_filter.parent / target).resolve(), module)
             self.assertFalse(destination.is_symlink())
-            self.assertEqual(destination.read_bytes(), (SOURCE / "src/python/recoll/recoll" / name).read_bytes())
+            self.assertEqual(destination.read_bytes(), module.read_bytes())
         for pattern in ("*.py", "*.zip", "*.xsl"):
             for asset in (SOURCE / "src/filters").glob(pattern):
-                self.assertEqual((self.filters / asset.name).read_bytes(), asset.read_bytes(), asset.name)
+                if asset.name not in compatibility:
+                    self.assertEqual((self.filters / asset.name).read_bytes(), asset.read_bytes(), asset.name)
 
     def test_windows_filter_and_python_module_find_layered_defaults_from_package(self):
         other = self.root / "explicit user"
@@ -76,9 +86,11 @@ with patch.object(platform, 'system', return_value='Windows'):
         assert config().getConfParam('usesystemfilecommand') == '0'
         assert config(str(explicit)).getConfParam('usesystemfilecommand') == '1'
 """
+        env = {name: os.environ[name] for name in ("SystemRoot", "WINDIR") if name in os.environ}
+        env["USERPROFILE"] = str(self.root)
         result = subprocess.run(
             [sys.executable, "-IB", "-c", code, self.filters, stage.parent, self.share, other],
-            cwd=self.root, env={"USERPROFILE": str(self.root)}, capture_output=True, timeout=15,
+            cwd=self.root, env=env, capture_output=True, timeout=15,
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
 
