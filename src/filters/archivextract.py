@@ -18,6 +18,40 @@
 
 import rclexecm
 import rclnamefilter
+from pathlib import PureWindowsPath
+
+
+def safe_member_name(name):
+    normalized = name.replace("\\", "/")
+    path = PureWindowsPath(normalized)
+    if (not normalized or path.anchor or ".." in path.parts or
+            any(":" in part or PureWindowsPath(part).is_reserved() for part in path.parts) or
+            any(ord(char) < 32 for char in name)):
+        raise ValueError(f"unsafe archive member path {name!r}")
+
+
+def check_member_size(size, limits):
+    if size < 0 or size > min(limits.maxmembersize, limits.budgetbytes):
+        raise ValueError("archive member exceeds expanded-byte limit")
+
+
+class ArchiveInventory:
+    def __init__(self, em):
+        self.em = em
+        self.count = 0
+        self.bytes = 0
+
+    def add(self, name, size=0):
+        safe_member_name(name)
+        self.count += 1
+        if self.count > self.em.budgetentries:
+            raise ValueError("archive entry limit exceeded")
+        self.bytes += size
+        if size < 0 or self.bytes > self.em.budgetbytes:
+            raise ValueError("archive exceeds expanded-byte limit")
+
+    def report(self):
+        self.em.setfield("Archiveentries", str(self.count))
 
 
 class ArchiveExtractor:

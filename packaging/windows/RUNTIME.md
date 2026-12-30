@@ -56,6 +56,11 @@ directory and the lxml wheel metadata. The CPython 3.11 lxml wheel lives
 in the bundled interpreter and supports configured XMP metadata extraction.
 
 PDF attachments and outline extraction use the bundled utilities.
+The bundle builds `pdfdetach` from the pinned Poppler source with the
+locked LLVM-MinGW compiler and the selected Poppler package's headers and
+import library. Its `-save N -o -` mode sends binary attachment data over
+stdout. The runtime manifest records the build inputs and the package
+includes the compiler runtime notice.
 Annotation extraction is optional and requires PyGObject and the Poppler
 GLib typelib. Those are outside the core PDF bundle. OCR is a separate
 capability. A scanned page can produce empty text when OCR is disabled.
@@ -78,6 +83,47 @@ Recoll's calendar parser indexes events and tasks as separate documents.
 The bundled pure-Python PyYAML reads Markdown front matter. Windows keeps
 regular Office XML extraction, including large XLSX files, in the internal
 stylesheet handler. Office automation and LibreOffice are optional.
+
+### Archives and compressed streams
+
+`archive_inputs.py --arch x86_64 --output INPUTS` acquires the locked 7-Zip
+source and CPython 3.11 py7zr wheel closure. Use `--arch arm64` for ARM64.
+Pass the cache to staging with `--archive-inputs INPUTS` from the target
+MSVC developer environment. Staging builds the standalone `Alone` target
+with NMake, checks every input hash and native import, and retains the
+wheel and 7-Zip notices. The build toolchain stays outside the package.
+`runtime-inputs.json` records the selected wheels, matching source pins,
+licenses, resources and PE hashes. Keep the corresponding source inputs
+available for redistribution review.
+
+| Input | Windows bundle handler |
+| --- | --- |
+| ZIP | CPython `zipfile` through the Recoll ZIP filter |
+| TAR, TAR.GZ, TAR.BZ2, TAR.XZ | CPython `tarfile` through the Windows TAR dispatch |
+| 7z | Pinned py7zr with bounded, single-member extraction into memory |
+| gzip, xz, bzip2, LZMA | Package-relative `Share/filters/archive-tools/7za.exe`, streaming into Recoll's temporary directory |
+| Standalone Zstandard streams and TAR.ZST | Outside the advertised formats. The py7zr Zstandard codec supports members inside 7z. A separate Zstandard handler and replay would be needed for standalone streams. |
+| RAR | External-only. Recoll's optional `rarfile` filter needs a separately provisioned RAR backend. The standalone 7-Zip target excludes unRAR-restricted decoders. |
+
+One indexed item shares a wall-clock deadline, an expanded-byte allowance,
+and archive-entry and nesting limits. The defaults are 1,200 seconds, 512
+MiB, 10,000 entries and 20 levels. Set `filtermaxseconds`,
+`filtermaxexpandedkbs`, `filtermaxentries` and `filtermaxdepth` in the
+profile. The individual-output limit remains `membermaxkbs`. ZIP, TAR and 7z
+inventory entries before emitting content. Bytes produced by nested filters
+count toward the same item allowance.
+
+The indexer starts external workers with private working and temporary
+directories. Windows uses a kill-on-close Job for each worker and its
+descendants. A timeout ends the current item and frees its worker
+directories before indexing continues. Archive names remain internal
+paths. A returned file reference must point to a regular file created
+directly inside the worker directory. PDF attachments are exported by
+number over a pipe, with the original name retained as the internal path.
+Recoll reads at most the remaining allowance plus one byte and stops the
+converter immediately if that byte is present. Document and metadata
+payloads share the same item allowance. Small protocol control fields
+remain available to report completion or failure at the boundary.
 
 [cpython]: https://www.python.org/ftp/python/3.11.9/windows-3.11.9.json
 
@@ -108,6 +154,26 @@ The report contains separate help, Python import, text indexing, CLI query
 and Python API query results per protected relocation. Both Python commands
 check the executable, CPython DLL, standard-library ZIP and Recoll modules
 against the package. Record the ZIP hash and VM evidence for each architecture.
+
+Run the archive replay with the same two relocated packages and reviewed ZIP.
+It checks exact URLs and member paths for ZIP, TAR, 7z, gzip and xz, including
+non-ASCII member names, colliding basenames and a PDF inside a ZIP.
+
+```powershell
+& 'C:\ReplayInputs\Python311\python.exe' -IB packaging/windows/archive_probe.py `
+  --arch x86_64 --zip 'C:\ReplayInputs\recoll-headless-windows-x86_64.zip' `
+  --sha256 $ReviewedZipHash `
+  --package 'C:\ReplayInputs\搬送 one\Recoll' `
+  --package 'C:\ReplayInputs\移設 two\Recoll' `
+  --report 'C:\ReplayResults\archives-x86_64.json'
+```
+
+Run `filter_limits_probe.py` with the same arguments and a separate report
+path. It checks oversized, nested, malformed, encrypted and invalid-path
+fixtures, oversized PDF attachments and compressed streams, and cumulative
+metadata output at and over the byte limit. Timeout and cancellation fixtures hold a worker and descendant,
+then verify cleanup. The healthy witness runs inside the same indexing
+invocation as the timeout so the replay's outer job cannot mask a leak.
 
 During a native build, `--build-check` exercises help and import in the
 staged build tree. Its `build-only` report carries those three checks.

@@ -25,6 +25,7 @@
 #include <string>
 
 class RclConfig;
+class FilterBudget;
 namespace Rcl {class Doc;};
 
 /** Read external attributes, possibly ignore some or change the names
@@ -39,7 +40,7 @@ extern void docFieldsFromXattrs(
 
 /** Get metadata by executing commands */
 extern void reapMetaCmds(RclConfig* config, const std::string& path, 
-             std::map<std::string, std::string>& xfields);
+             std::map<std::string, std::string>& xfields, FilterBudget& budget);
 
 /** Turn the pre-processed ext cmd metadata into doc fields */
 extern void docFieldsFromMetaCmds(

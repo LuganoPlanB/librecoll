@@ -98,6 +98,33 @@
       "rationale": "Dispatch Windows DOC and RTF extraction to packaged executables with their character maps and actionable missing-data diagnostics.",
       "tests": "Index legacy DOC and RTF on Windows x64 and ARM64, and verify missing-map errors from a disposable package copy.",
       "remove_when": "The upstream Windows filters resolve bundled document tools and report missing resource files."
+    },
+    {
+      "file": "011-windows-archives.patch",
+      "paths": [
+        "src/filters/rcl7z.py", "src/filters/rcltar.py", "src/filters/rcluncomp.py",
+        "src/sampleconf/mimemap", "src/windows/mimeconf"
+      ],
+      "rationale": "Enable Windows TAR indexing, stream one bounded 7z member through the supported py7zr interface, and resolve the Windows decompressor inside the package.",
+      "tests": "Index and query relocatable ZIP, TAR, 7z and standalone compression fixtures with Unicode and nested member paths on Windows x64 and ARM64.",
+      "remove_when": "Upstream supports bounded py7zr extraction and the Windows package dispatches TAR and compressed streams without a system converter."
+    },
+    {
+      "file": "012-extraction-worker-limits.patch",
+      "paths": [
+        "src/common/rclutil.cpp", "src/filters/archivextract.py", "src/filters/rcl7z.py",
+        "src/filters/rclexecm.py", "src/filters/rclpdf.py", "src/filters/rcltar.py",
+        "src/filters/rcluncomp.py", "src/filters/rclzip.py", "src/internfile/extrameta.cpp",
+        "src/internfile/extrameta.h", "src/internfile/filterbudget.h", "src/internfile/internfile.cpp",
+        "src/internfile/mh_exec.cpp", "src/internfile/mh_exec.h",
+        "src/internfile/mh_execm.cpp", "src/internfile/mh_execm.h",
+        "src/internfile/uncomp.cpp", "src/internfile/uncomp.h", "src/meson.build", "src/sampleconf/recoll.conf",
+        "src/utils/cancelcheck.h", "src/utils/execmd.cpp", "src/utils/execmd.h", "src/utils/wipedir.cpp",
+        "src/windows/execmd_w.cpp"
+      ],
+      "rationale": "Share extraction limits across an item, confine external filter work, and clean up workers and descendants on timeout or cancellation.",
+      "tests": "Exercise archive expansion, entry and depth limits, malformed and encrypted inputs, path validation, timed-out descendants, cancellation and recovery. Compile a staged-header consumer and compare public class layouts with the baseline.",
+      "remove_when": "Upstream provides cumulative item budgets, private filter directories and descendant cleanup."
     }
   ]
 }

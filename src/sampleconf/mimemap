@@ -113,14 +113,16 @@
 .7z = application/x-7z-compressed
 
 # The rcltar.py module can handle compressed tar formats internally so we
-# use application/x-tar for all tar files compressed or not. Note that tar
-# file indexing is disabled by default, you'll need to copy and uncomment
-# the application/x-tar commented line from mimeconf into your personal config
+# use application/x-tar for all tar files compressed or not. The Windows
+# configuration enables TAR indexing. To enable it elsewhere, copy the
+# application/x-tar line from mimeconf into your personal config and uncomment it.
 .tar = application/x-tar
 .tar.gz = application/x-tar
 .tgz = application/x-tar
 .tbz = application/x-tar
 .tar.bz2 = application/x-tar
+.tar.xz = application/x-tar
+.txz = application/x-tar
 # These only work with Python 3.14+, so, not enabled for now. enable in your local
 # mimemap if you have the right Python.
 # .tar.zst = application/x-tar

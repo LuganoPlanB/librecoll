@@ -87,13 +87,15 @@ class RuntimeStagingTests(unittest.TestCase):
         with (
             patch.object(stage_runtime.subprocess, "run", side_effect=self.fake_readobj),
             patch.object(stage_runtime, "stage_poppler", return_value=({}, {})),
+            patch.object(stage_runtime, "extract_document_compiler", return_value=(None, None, {})),
             patch.object(stage_runtime, "stage_lxml", return_value=({}, {})),
             patch.object(stage_runtime, "stage_documents", return_value=({}, {})),
+            patch.object(stage_runtime, "stage_archives", return_value=({}, {})),
         ):
             stage_runtime.stage_runtime(
                 source=self.source, build=self.root / "build", installed=self.installed,
                 crt=self.crt, embedded=self.embedded, output=self.output, arch="arm64", readobj="fixture-readobj",
-                pdf_inputs=self.root, doc_inputs=self.root, tar="fixture-tar",
+                pdf_inputs=self.root, doc_inputs=self.root, archive_inputs=self.root, tar="fixture-tar",
             )
 
     def test_isolated_python_and_transitive_dlls(self):

@@ -1,0 +1,484 @@
+diff --git a/src/filters/rcl7z.py b/src/filters/rcl7z.py
+index a573bbe8d2743d25cb396a430aa01612baf92bf1..321be531243be4737f9457409ba41f3e0f0fd929 100755
+--- a/src/filters/rcl7z.py
++++ b/src/filters/rcl7z.py
+@@ -1,97 +1,124 @@
+ #!/usr/bin/env python3
+ 
+-# 7-Zip file filter for Recoll
++# 7-Zip file filter for Recoll, originally contributed by Martin Ziegler.
+ 
+-# Thanks to Recoll user Martin Ziegler
+-# This is a modified version of rclzip.py, with some help from rcltar.py
+-#
+-# Normally using py7zr https://github.com/miurahr/py7zr
+-#
+-# Else, but it does not work on all archives, may use:
+-#   Python pylzma library required. See http://www.joachim-bauch.de/projects/pylzma/
+-
+-import sys
+-import os
++from io import BytesIO
++from inspect import signature
+ import posixpath
++import sys
+ 
+ import rclexecm
+ from archivextract import ArchiveExtractor
+ 
+-
+-usingpy7zr = False
+ try:
+-    from py7zr import SevenZipFile as Archive7z
+-    usingpy7zr = True
+-except:
+-    try:
+-        from py7zlib import Archive7z
+-    except:
+-        print("RECFILTERROR HELPERNOTFOUND python3:py7zr or python3:pylzma")
+-        sys.exit(1)
++    from py7zr import FileInfo, Py7zIO, SevenZipFile, WriterFactory
++    if "is_file" not in FileInfo.__annotations__ or "max_extract_size" not in signature(SevenZipFile).parameters:
++        raise ImportError("py7zr lacks bounded extraction or regular-file metadata")
++except ImportError:
++    print("RECFILTERROR HELPERNOTFOUND python3:py7zr>=1.1.5")
++    sys.exit(1)
++
++
++class MemberBuffer(BytesIO, Py7zIO):
++    def __init__(self, limit):
++        super().__init__()
++        self.limit = limit
++
++    def write(self, data):
++        if self.tell() + len(data) > self.limit:
++            raise ValueError(f"7z member exceeds {self.limit} bytes")
++        return super().write(data)
++
++    def size(self):
++        return self.getbuffer().nbytes
++
++    def close(self):
++        # py7zr releases its writer after each member. The caller still needs
++        # the data and closes the buffer explicitly after extraction.
++        pass
+ 
+-import rclconfig
++
++class MemberFactory(WriterFactory):
++    def __init__(self, limit):
++        self.buffer = MemberBuffer(limit)
++        self.created = False
++
++    def create(self, filename):
++        if self.created:
++            raise ValueError("ambiguous 7z member path")
++        self.created = True
++        return self.buffer
+ 
+ 
+ class SevenZipExtractor(ArchiveExtractor):
+     def __init__(self, em):
+-        self.fp = None
+         super().__init__(em)
+-
+-    def extractone(self, ipath):
+-        # self.em.rclog("extractone: [%s]" % ipath)
+-        docdata = b""
+-        ok = False
+-        try:
+-            if usingpy7zr:
+-                docdata = self.sevenzdic[ipath].read()
+-            else:
+-                docdata = self.sevenzip.getmember(ipath).read()
+-            ok = True
+-        except Exception as err:
+-            self.em.rclog("extractone: failed: [%s]" % err)
+-
+-        iseof = rclexecm.RclExecM.noteof
+-        if self.currentindex >= self.namelistlen - 1:
+-            iseof = rclexecm.RclExecM.eofnext
+-        filename = posixpath.basename(ipath)
+-        self.em.setfield("filename", filename)
+-        return (ok, docdata, rclexecm.makebytes(ipath), iseof)
++        self.archive = None
++        self.stream = None
+ 
+     def closefile(self):
+-        if self.fp:
+-            self.fp.close()
++        try:
++            if self.archive is not None:
++                self.archive.close()
++        finally:
++            self.archive = None
++            if self.stream is not None:
++                self.stream.close()
++                self.stream = None
+ 
+-    ###### File type handler api, used by rclexecm ---------->
+     def openfile(self, params):
++        self.closefile()
+         filename = params["filename"]
+         self.currentindex = -1
+         self.namefilter.setforlocation(filename)
+-
+         try:
+-            self.fp = open(filename, "rb")
+-            self.sevenzip = Archive7z(self.fp)
+-            if usingpy7zr:
+-                self.sevenzdic = self.sevenzip.readall()
+-                self.names = [k[0] for k in self.sevenzdic.items()]
+-                self.namelistlen = len(self.names)
+-            else:
+-                self.namelistlen = len(self.sevenzip.getnames())
++            # Opening the stream here also supports byte paths on Unix.
++            self.stream = open(filename, "rb")
++            self.archive = SevenZipFile(self.stream, max_extract_size=self.em.maxmembersize)
++            files = [entry for entry in self.archive.list() if entry.is_file]
++            self.names = [entry.filename for entry in files]
++            self.sizes = {entry.filename: entry.uncompressed for entry in files}
++            if len(self.names) != len(self.sizes):
++                raise ValueError("duplicate 7z member path")
++            self.namelistlen = len(self.names)
+             return True
+         except Exception as err:
+-            self.em.rclog("openfile: failed: [%s]" % err)
++            self.closefile()
++            self.em.rclog(f"7z open failed: {err}")
+             return False
+ 
+-    def getname(self, index):
+-        if usingpy7zr:
+-            return  self.names[index]
+-        else:
+-            return self.sevenzip.getmember(index).filename
++    def extractone(self, ipath):
++        docdata = b""
++        ok = False
++        factory = MemberFactory(self.em.maxmembersize)
++        try:
++            size = self.sizes[ipath]
++            if size > self.em.maxmembersize:
++                raise ValueError(f"7z member exceeds {self.em.maxmembersize} bytes")
++            self.archive.reset()
++            self.archive.extract(targets=[ipath], factory=factory)
++            if not factory.created or factory.buffer.size() != size:
++                raise ValueError("7z member output does not match the archive header")
++            docdata = factory.buffer.getvalue()
++            self.em.setfield("filename", posixpath.basename(ipath))
++            ok = True
++        except Exception as err:
++            self.em.rclog(f"7z member extraction failed: {err}")
++        finally:
++            BytesIO.close(factory.buffer)
+ 
+-    # getipath from ArchiveExtractor
+-    # getnext from ArchiveExtractor
++        eof = rclexecm.RclExecM.noteof
++        if self.currentindex >= self.namelistlen - 1:
++            eof = rclexecm.RclExecM.eofnext
++        return (ok, docdata, ipath.encode("utf-8"), eof)
++
++    def getipath(self, params):
++        return self.extractone(params["ipath"].decode("utf-8"))
++
++    def getname(self, index):
++        return self.names[index]
+ 
+ 
+-# Main program: create protocol handler and extractor and run them
+-proto = rclexecm.RclExecM()
+-extract = SevenZipExtractor(proto)
+-rclexecm.main(proto, extract)
++if __name__ == "__main__":
++    proto = rclexecm.RclExecM()
++    rclexecm.main(proto, SevenZipExtractor(proto))
+diff --git a/src/filters/rcltar.py b/src/filters/rcltar.py
+index 3df080428cadb37dd9015b9c5560a016fcfe2611..c105d42b710147a39cfa4694fda6dc868ae12007 100755
+--- a/src/filters/rcltar.py
++++ b/src/filters/rcltar.py
+@@ -7,39 +7,28 @@
+ # bzipped tar-files at well.
+ 
+ import os
+-import sys
+-from typing import List
+ import posixpath
++import tarfile
+ 
+ import rclexecm
+ from archivextract import ArchiveExtractor
+ 
+-try:
+-    import tarfile
+-except:
+-    print("RECFILTERROR HELPERNOTFOUND python3:tarfile")
+-    sys.exit(1)
+-
+-
+ class TarExtractor(ArchiveExtractor):
+     def __init__(self, em: rclexecm.RclExecM) -> None:
+         super().__init__(em)
++        self.tar = None
+ 
+-    def extractone(self, ipath: bytes) -> tuple[bool, bytes, bytes, int]:
++    def extractone(self, ipath: str) -> tuple[bool, bytes, bytes, int]:
+         docdata = b""
+         try:
+-            info = self.tar.getmember(ipath)
++            info = self.members[ipath]
+             if info.size > self.em.maxmembersize:
+                 # skip
+                 docdata = b""
+                 self.em.rclog(f"extractone: entry {ipath!r} size {info.size} too big")
+-                docdata = b""  # raise TarError("Member too big")
+             else:
+-                f = self.tar.extractfile(ipath)
+-                if f:
++                with self.tar.extractfile(info) as f:
+                     docdata = f.read()
+-                else:
+-                    docdata = b""
+             self.em.setfield("filename", posixpath.basename(ipath))
+             self.em.setfield("modificationdate", str(info.mtime))
+             ok = True
+@@ -56,33 +45,36 @@ class TarExtractor(ArchiveExtractor):
+         return (ok, docdata, os.fsencode(ipath), iseof)
+ 
+     def closefile(self):
+-        self.tar = None
+-        self.namen = []
++        if self.tar is not None:
++            self.tar.close()
++            self.tar = None
+ 
+     def openfile(self, params):
++        self.closefile()
+         self.currentindex = -1
+         filename = params["filename"]
+         self.namefilter.setforlocation(filename)
+         try:
+-            self.tar = tarfile.open(name=filename, mode="r")
+-            self.namelistlen = len(self.tar.getmembers())
++            self.tar = tarfile.open(name=filename, mode="r:*")
++            self.members = {}
++            for entry in self.tar.getmembers():
++                if entry.isfile():
++                    if entry.name in self.members:
++                        raise ValueError("duplicate TAR member path")
++                    self.members[entry.name] = entry
++            self.names = list(self.members)
++            self.namelistlen = len(self.names)
+             return True
+-        except:
++        except (OSError, ValueError, tarfile.TarError) as err:
++            self.closefile()
++            self.em.rclog(f"TAR open failed: {err}")
+             return False
+ 
+     def getipath(self, params):
+-        ipath = os.fsdecode(params["ipath"])
+-        ok, data, ipath, eof = self.extractone(ipath)
+-        if ok:
+-            return (ok, data, ipath, eof)
+-        try:
+-            ipath = ipath.decode("utf-8")
+-            return self.extractone(ipath)
+-        except Exception as err:
+-            return (ok, data, ipath, eof)
++        return self.extractone(os.fsdecode(params["ipath"]))
+ 
+     def getname(self, index):
+-        return self.tar.getmembers()[index].name 
++        return self.names[index]
+     # getnext from ArchiveExtractor
+ 
+ 
+diff --git a/src/filters/rcluncomp.py b/src/filters/rcluncomp.py
+index 7974f726ebc6048c491f0f3878c1f3c6ef4e592c..04fd86248cc92105b8eda7548c27856963c3ed9e 100644
+--- a/src/filters/rcluncomp.py
++++ b/src/filters/rcluncomp.py
+@@ -1,51 +1,77 @@
+-# No shebang: this is only used on Windows. We use a shell script on Linux
+-
+-import sys
+-import os
+-import shutil
+-import platform
+-import subprocess
+-import glob
+-
+-import rclexecm
+-from rclexecm import logmsg as _deb
+-
+-sysplat = platform.system()
+-if sysplat != "Windows":
+-    _deb("rcluncomp.py: only for Windows", 2)
+-    sys.exit(1)
+-
+-try:
+-    import msvcrt
+-
+-    msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
+-except Exception as err:
+-    _deb(f"setmode binary failed: {err}", 2)
+-
+-sevenz = rclexecm.which("7z")
+-if not sevenz:
+-    _deb("rcluncomp.py: can't find 7z exe. Maybe set recollhelperpath in recoll.conf ?", 2)
+-    sys.exit(2)
+-
+-# Params: uncompression program, input file name, temp directory.
+-# We ignore the uncomp program, and always use 7z on Windows
+-
+-infile = sys.argv[2]
+-outdir = sys.argv[3]
+-_deb(f"rcluncomp.py infile [{infile}], outdir [{outdir}]")
+-
+-# There is apparently no way to suppress 7z output. Hopefully the
+-# possible deadlock described by the subprocess module doc can't occur
+-# here because there is little data printed. AFAIK nothing goes to stderr anyway
+-try:
+-    cmd = [sevenz, "e", "-bd", "-y", "-o" + outdir, infile]
+-    subprocess.check_output(cmd, stderr=subprocess.PIPE)
+-    # Don't use os.path.join, we always want to use '/'
+-    outputname = glob.glob(outdir + "/*")
+-    # There should be only one file in there..
+-    print(outputname[0])
+-except Exception as err:
+-    _deb(f"{err}", 2)
+-    sys.exit(4)
+-
+-sys.exit(0)
++# Windows single-stream decompression for Recoll.
++
++import os
++from pathlib import Path
++import subprocess
++import sys
++
++import rclexecm
++
++
++FORMATS = {"gzip", "bzip2", "xz", "lzma", "z"}
++CHUNK_SIZE = 64 * 1024
++
++
++def decompress(helper, codec, source, directory, limit):
++    # Derive the output name from the local source file, never archive metadata.
++    stem = source.stem.rstrip(". ")
++    if not stem or stem in (".", "..") or Path(stem).is_reserved():
++        stem = "decompressed"
++    output = directory / stem
++    command = [helper, "e", "-so", "-bd", "-bso0", "-bsp0", "-bse0", "-y", "-spd"]
++    if codec in FORMATS:
++        command.append(f"-t{codec}")
++    command.extend(("--", source))
++    with output.open("xb") as target:
++        try:
++            with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
++                                  stderr=subprocess.DEVNULL) as process:
++                try:
++                    remaining = limit
++                    while chunk := process.stdout.read(min(CHUNK_SIZE, remaining + 1)):
++                        if len(chunk) > remaining:
++                            raise ValueError(f"decompressed output exceeds {limit} bytes")
++                        target.write(chunk)
++                        remaining -= len(chunk)
++                    if process.wait():
++                        raise ValueError(f"7-Zip returned exit status {process.returncode}")
++                finally:
++                    if process.poll() is None:
++                        process.kill()
++        except Exception:
++            target.close()
++            output.unlink()
++            raise
++    return output
++
++
++def main(argv):
++    if sys.platform != "win32" or len(argv) != 4:
++        return 1
++    codec, infile, outdir = argv[1:]
++    filters = Path(__file__).resolve().parent
++    helper = filters / "archive-tools" / "7za.exe"
++    if not (filters / "python" / "python311._pth").is_file():
++        # Preserve the externally provisioned helper on classic installations.
++        helper = rclexecm.which("7z.exe")
++    if not helper or not Path(helper).is_file():
++        rclexecm.logmsg("RECFILTERROR HELPERNOTFOUND 7za.exe: Windows decompression", 2)
++        return 2
++    try:
++        limit = int(os.environ.get("RECOLL_FILTER_MAXMEMBERKB", "50000")) * 1024
++        if limit < 0:
++            raise ValueError("invalid decompression size limit")
++        # Older profiles pass 7z as the format and rely on automatic detection.
++        source = Path(infile).resolve()
++        if codec == "gzip" and source.suffix == ".Z":
++            codec = "z"
++        output = decompress(helper, codec, source, Path(outdir).resolve(), limit)
++    except (OSError, ValueError) as err:
++        rclexecm.logmsg(f"7-Zip decompression failed: {err}", 2)
++        return 4
++    sys.stdout.buffer.write(output.as_posix().encode("utf-8") + b"\n")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv))
+diff --git a/src/sampleconf/mimemap b/src/sampleconf/mimemap
+index a7341f8cf2d58089b302ce2d33bcb3b85f2142df..789837134ef093914846a39eedb4f2d702bf123f 100644
+--- a/src/sampleconf/mimemap
++++ b/src/sampleconf/mimemap
+@@ -113,14 +113,16 @@
+ .7z = application/x-7z-compressed
+ 
+ # The rcltar.py module can handle compressed tar formats internally so we
+-# use application/x-tar for all tar files compressed or not. Note that tar
+-# file indexing is disabled by default, you'll need to copy and uncomment
+-# the application/x-tar commented line from mimeconf into your personal config
++# use application/x-tar for all tar files compressed or not. The Windows
++# configuration enables TAR indexing. To enable it elsewhere, copy the
++# application/x-tar line from mimeconf into your personal config and uncomment it.
+ .tar = application/x-tar
+ .tar.gz = application/x-tar
+ .tgz = application/x-tar
+ .tbz = application/x-tar
+ .tar.bz2 = application/x-tar
++.tar.xz = application/x-tar
++.txz = application/x-tar
+ # These only work with Python 3.14+, so, not enabled for now. enable in your local
+ # mimemap if you have the right Python.
+ # .tar.zst = application/x-tar
+diff --git a/src/windows/mimeconf b/src/windows/mimeconf
+index 1ebe3fb56ddcbea6ec8142f817a1647e98e6af1b..d30d597d8a490821ebb3469f59c03fcdb878c136 100644
+--- a/src/windows/mimeconf
++++ b/src/windows/mimeconf
+@@ -4,16 +4,18 @@
+ # MS-WINDOWS specific definitions for mimeconf
+ #
+ 
+-# Decompression: the windows version always uses 7z, no decompressor parameter is necessary
+-application/gzip  =  uncompress rcluncomp.py 7z %f %t
+-application/x-gzip  =  uncompress rcluncomp.py 7z %f %t
+-application/x-compress = uncompress rcluncomp.py 7z %f %t
+-application/x-bzip2 =  uncompress rcluncomp.py 7z %f %t
+-application/x-xz = uncompress rcluncomp.py 7z %f %t
+-application/x-lzma = uncompress rcluncomp.py 7z %f %t
++# Use the Windows 7-Zip helper for standalone compression streams.
++application/gzip = uncompress rcluncomp.py gzip %f %t
++application/x-gzip = uncompress rcluncomp.py gzip %f %t
++application/x-compress = uncompress rcluncomp.py z %f %t
++application/x-bzip2 = uncompress rcluncomp.py bzip2 %f %t
++application/x-xz = uncompress rcluncomp.py xz %f %t
++application/x-lzma = uncompress rcluncomp.py lzma %f %t
++application/x-zstd =
+ 
+ 
+ [index]
++application/x-tar = execm rcltar.py
+ # Types which we don't support on Windows at the moment. Most use a shell-script on UX.
+ application/postscript =
+ application/x-dvi =

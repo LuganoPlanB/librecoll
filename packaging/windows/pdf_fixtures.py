@@ -41,7 +41,7 @@ PAGE = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R "
 FONT = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
 
 
-def text_pdf():
+def text_pdf(attachment=None):
     xmp = f'''<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -59,7 +59,8 @@ def text_pdf():
         FONT,
         b"<< /Title (%s) /Author (pdfauthorfulmar) >>" % TITLE.encode(),
         stream(xmp, b"/Type /Metadata /Subtype /XML"),
-        stream((ATTACHMENT + "\n").encode(), b"/Type /EmbeddedFile /Subtype /text#2Fplain"),
+        stream((ATTACHMENT + "\n").encode() if attachment is None else attachment,
+               b"/Type /EmbeddedFile /Subtype /text#2Fplain"),
         b"<< /Type /Filespec /F (%s) /EF << /F 8 0 R >> >>" % MEMBER.encode(),
         b"<< /Names [(%s) 9 0 R] >>" % MEMBER.encode(),
         b"<< /Type /Outlines /First 12 0 R /Last 12 0 R /Count 1 >>",

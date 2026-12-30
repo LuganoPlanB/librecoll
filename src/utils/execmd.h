@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 #include <stack>
+#include <cstdint>
 #include <sys/types.h>
 
 #ifdef _MSC_VER
@@ -89,6 +90,11 @@ public:
      */
     void putenv(const std::string& envassign);
     void putenv(const std::string& name, const std::string& value);
+
+    /** Set the child working directory without changing the parent's directory. */
+    void setWorkDir(const std::string& directory);
+    /** Bound individual scratch files written by a Unix child. */
+    void setFileSizeLimit(std::int64_t bytes);
 
     /**
      * Try to set a limit on child process vm size. This will use
@@ -227,6 +233,8 @@ public:
                   // Windows only: show maximized
                   EXF_MAXIMIZED = 0x2,
                   EXF_NOSETPG = 0x4,
+                  // Own the filter's descendants until the command is cleaned up.
+                  EXF_FILTER = 0x8,
                  };
     ExecCmd(int flags = 0);
     ~ExecCmd();

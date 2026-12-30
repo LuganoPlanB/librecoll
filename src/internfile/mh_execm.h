@@ -19,6 +19,7 @@
 
 #include "mh_exec.h"
 #include "execmd.h"
+#include "rclutil.h"
 
 /** 
  * Turn external document into internal one by executing an external filter.
@@ -98,7 +99,8 @@ text/plainData: 10
 class MimeHandlerExecMultiple : public MimeHandlerExec {
     /////////
     // Things not reset by "clear()", additionally to those in MimeHandlerExec
-    ExecCmd  m_cmd;
+    std::unique_ptr<TempDir> m_work;
+    ExecCmd  m_cmd{ExecCmd::EXF_FILTER};
     /////// End un-cleared stuff.
 
  public:
@@ -111,21 +113,26 @@ class MimeHandlerExecMultiple : public MimeHandlerExec {
     MimeHandlerExecMultiple& operator=(const MimeHandlerExecMultiple&) = delete;
 
     virtual bool next_document() override;
-
-    // skip_to and clear inherited from MimeHandlerExec
+    virtual void clear_impl() override;
+    std::string filterDirectory() const {
+        return m_work ? m_work->dirname() : "";
+    }
 
 protected:
         // This is the only 2nd-level derived handler class. Use call-super.
     virtual bool set_document_file_impl(const std::string& mt,
                                         const std::string &file_path) override {
         m_filefirst = true;
+        m_archiveCounted = false;
         return MimeHandlerExec::set_document_file_impl(mt, file_path);
     }
 
 private:
     bool startCmd();
+    bool readDocument();
     bool readDataElement(std::string& name, std::string& data);
     bool m_filefirst;
+    bool m_archiveCounted{false};
     int  m_membermaxkbs;
     MEAdv m_adv;
 };

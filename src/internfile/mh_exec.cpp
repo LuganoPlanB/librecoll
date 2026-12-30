@@ -31,37 +31,42 @@
 #include "rclconfig.h"
 #include "idxdiags.h"
 #include "pathut.h"
+#include "rclutil.h"
+#include "filterbudget.h"
 
 using namespace std;
 
-MEAdv::MEAdv(int maxsecs) 
-    : m_filtermaxseconds(maxsecs) 
+MEAdv::MEAdv(int maxsecs, FilterBudget *budget, bool countBytes)
+    : m_start(std::chrono::steady_clock::now()), m_budget(budget), m_countBytes(countBytes),
+      m_filtermaxseconds(maxsecs)
 {
-    m_start = time(0L);
 }
 void MEAdv::reset()
 {
-    m_start = time(0L);
+    m_start = std::chrono::steady_clock::now();
     m_size = 0;
 }
 
 void MEAdv::newData(int n) 
 {
-    PRETEND_USE(n);
     LOGDEB2("MHExec:newData(" << n << " total " << m_size << ")\n");
-    if (m_filtermaxseconds > 0 && time(0L) - m_start > m_filtermaxseconds) {
+    if (m_budget) {
+        m_budget->checkTime();
+        if (m_countBytes)
+            m_budget->consumeBytes(n);
+    } else {
+        CancelCheck::instance().checkCancel();
+    }
+    if (m_filtermaxseconds > 0 &&
+        std::chrono::steady_clock::now() - m_start >= std::chrono::seconds(m_filtermaxseconds)) {
         LOGERR("MimeHandlerExec: filter timeout (" << m_filtermaxseconds << " S)\n");
         throw HandlerTimeout();
     }
-    if (m_maxkbs > 0 && (m_size + n)/1024 > m_maxkbs) {
+    if (m_maxkbs > 0 && m_size + n > std::int64_t(m_maxkbs) * 1024) {
         LOGERR("MimeHandlerExec: max size reached (" << m_maxkbs << " KB)\n");
         throw HandlerMaxSize();
     }
     m_size += n;
-    // If a cancel request was set by the signal handler (or by us
-    // just above), this will raise an exception. Another approach
-    // would be to call ExeCmd::setCancel().
-    CancelCheck::instance().checkCancel();
 }
 
 
@@ -117,7 +122,7 @@ bool MimeHandlerExec::set_document_file_impl(const std::string& mt, const std::s
         }
     }
     
-    m_fn = file_path;
+    m_fn = path_absolute(file_path);
     m_havedoc = true;
     return true;
 }
@@ -162,13 +167,22 @@ bool MimeHandlerExec::next_document()
     // Execute command, store the output
     string& output = m_metaData[cstr_dj_keycontent];
     output.erase();
-    ExecCmd mexec;
-    MEAdv adv(m_filtermaxseconds);
+    TempDir work;
+    if (!work.ok()) {
+        m_reason = "RECFILTERROR WORKER could not create a private directory";
+        return false;
+    }
+    ExecCmd mexec(ExecCmd::EXF_FILTER);
+    configureFilterDirectory(mexec, work.dirname());
+    MEAdv adv(m_filtermaxseconds, m_filterBudget, true);
     adv.setmaxkbs(m_maxkbs);
+    mexec.setTimeout(100);
     mexec.setAdvise(&adv);
     mexec.putenv("RECOLL_CONFDIR", m_config->getConfDir());
     mexec.putenv(m_forPreview ? "RECOLL_FILTER_FORPREVIEW=yes" : "RECOLL_FILTER_FORPREVIEW=no");
     mexec.setrlimit_as(m_filtermaxmbytes);
+    if (m_filterBudget)
+        mexec.setFileSizeLimit(m_filterBudget->bytes());
     std::string errfile;
     if (!m_config->getConfParam("handlerlogfilename", errfile)) {
         // back compat
@@ -181,14 +195,9 @@ bool MimeHandlerExec::next_document()
     try {
         status = mexec.doexec(cmd, myparams, 0, &output);
     } catch (HandlerTimeout) {
-        LOGERR("MimeHandlerExec: handler timeout\n" );
-        status = 0x110f;
+        throw FilterLimit("external filter time limit exceeded");
     } catch (HandlerMaxSize) {
-        LOGERR("MimeHandlerExec: membermaxkbs " << m_maxkbs << " KB exceeded\n" );
-        status = 0x110f;
-    } catch (CancelExcept) {
-        LOGERR("MimeHandlerExec: cancelled\n" );
-        status = 0x110f;
+        throw FilterLimit("external filter output exceeds membermaxkbs");
     }
 
     if (status) {
@@ -216,6 +225,8 @@ bool MimeHandlerExec::next_document()
                 }
             }
         }
+        if (m_reason.empty())
+            m_reason = "RECFILTERROR WORKER external filter failed";
         return false;
     }
 

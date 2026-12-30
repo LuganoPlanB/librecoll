@@ -65,6 +65,14 @@ int wipedir(const std::string& dir, bool selfalso, bool recurse)
             }
         } else {
             if (!path_unlink(fn)) {
+#ifdef _WIN32
+                // A directory junction must be removed as an entry, never
+                // traversed. path_fileprops with no follow sees reparse points.
+                PathStat entry;
+                if (path_fileprops(fn, &entry, false) == 0 &&
+                    entry.pst_type == PathStat::PST_SYMLINK && path_rmdir(fn))
+                    continue;
+#endif
                 LOGSYSERR("wipedir", "unlink", fn);
                 goto out;
             }

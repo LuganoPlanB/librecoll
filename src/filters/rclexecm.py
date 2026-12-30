@@ -26,6 +26,7 @@ from pathlib import Path
 import tempfile
 import shutil
 import getopt
+import subprocess
 import rclconfig
 import cmdtalk
 
@@ -51,6 +52,29 @@ def makebytes(data):
     if type(data) == type(""):
         return data.encode("UTF-8")
     return data
+
+
+class ExtractionLimit(ValueError):
+    pass
+
+
+def bounded_output(command, limit, **kwargs):
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, **kwargs) as process:
+        return read_converter_output(process, process.stdout, command, limit)
+
+
+def read_converter_output(process, stream, command, limit):
+    try:
+        data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ExtractionLimit("converter output exceeds expanded-byte limit")
+        status = process.wait()
+        if status:
+            raise subprocess.CalledProcessError(status, command, output=data)
+        return data
+    finally:
+        if process.poll() is None:
+            process.kill()
 
 
 # Possibly decode binary file name for use as subprocess argument,
@@ -237,6 +261,8 @@ class RclExecM(cmdtalk.CmdTalk):
         except:
             self.maxmembersize = 50 * 1024
         self.maxmembersize = self.maxmembersize * 1024
+        self.budgetbytes = 512 * 1024 * 1024
+        self.budgetentries = 10000
 
         # Some of our params are binary, cmdtalk should not decode them
         self.nodecodeinput = True
@@ -260,10 +286,19 @@ class RclExecM(cmdtalk.CmdTalk):
     def setfield(self, nm, value):
         self.fields[nm] = value
 
+    def extraction_error(self, message):
+        message = message.encode("utf-8", "replace")[:4096].decode("utf-8", "ignore")
+        self.setfield("Filtererror", message)
+        self.rclog(message)
+
     # Send answer: document, ipath, possible eof.
     def answer(self, docdata, ipath, iseof=noteof, iserror=noerror):
         if iserror != RclExecM.fileerror and iseof != RclExecM.eofnow:
-            self.fields["Document"] = docdata
+            data = makebytes(docdata)
+            if len(data) > min(self.maxmembersize, self.budgetbytes):
+                self.extraction_error("filter output exceeds expanded-byte limit")
+                return self.answer(b"", b"", iseof=self.eofnow, iserror=self.fileerror)
+            self.fields["Document"] = data
             if len(ipath):
                 self.fields["Ipath"] = ipath
             if len(self.mimetype):
@@ -288,13 +323,16 @@ class RclExecM(cmdtalk.CmdTalk):
             print("%s" % params, file=sys.stderr)
             self.rclog("no filename ??", 1, 1)
 
+        self.budgetbytes = int(params.get("budgetbytes", 512 * 1024 * 1024))
+        self.budgetentries = int(params.get("budgetentries", 10000))
+
         if len(params["filename"]) != 0:
             try:
                 if not processor.openfile(params):
                     self.answer("", "", iserror=RclExecM.fileerror)
                     return
             except Exception as err:
-                self.rclog("processmessage: openfile raised: [%s]" % err)
+                self.extraction_error(f"filter open failed: {err}")
                 self.answer("", "", iserror=RclExecM.fileerror)
                 return
 
@@ -308,8 +346,8 @@ class RclExecM(cmdtalk.CmdTalk):
             else:
                 ok, data, ipath, eof = processor.getnext(params)
         except Exception as err:
-            self.rclog("getipath/next: exception: %s" % err)
-            self.answer("", "", eof, RclExecM.fileerror)
+            self.extraction_error(f"filter extraction failed: {err}")
+            self.answer("", "", self.eofnow, RclExecM.fileerror)
             return
 
         #self.rclog("processmessage: ok %s eof %s ipath %s" % (ok, eof, ipath), level=2)
