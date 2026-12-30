@@ -19,7 +19,7 @@
       "docs/man_xadump.txt",
       "vcpkg.json"
     ],
-    "directories": ["maintenance/upstream"]
+    "directories": ["maintenance/upstream", "packaging/windows"]
   },
   "patches": [
     {
