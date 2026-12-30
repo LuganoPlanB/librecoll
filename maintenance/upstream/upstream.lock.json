@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "upstream": {
+    "repository": "https://framagit.org/medoc92/recoll.git",
+    "commit": "9e09907fb6e7c8de945e5538c64de9c66997e238",
+    "tree": "8966768b62db81ef6ba95cdce3096a7326f9eafe",
+    "version": "1.46.3"
+  },
+  "owned": {
+    "files": [
+      ".github/vcpkg-triplets/arm64-windows-release.cmake",
+      ".github/vcpkg-triplets/x64-windows-release.cmake",
+      ".github/workflows/windows-headless.yml",
+      "docs/FAQ.txt",
+      "docs/RecollManual.txt",
+      "docs/man_recoll_conf.txt",
+      "docs/man_recollindex.txt",
+      "docs/man_recollq.txt",
+      "docs/man_xadump.txt",
+      "vcpkg.json"
+    ],
+    "directories": ["maintenance/upstream"]
+  },
+  "patches": [
+    {
+      "file": "001-wide-window-api.patch",
+      "paths": ["src/common/rclinit.cpp"],
+      "rationale": "Use wide Win32 window APIs with the existing wide class name and string literals.",
+      "tests": "Build recollindex on Windows x64 and ARM64 and start it in a clean profile.",
+      "remove_when": "Upstream uses compatible wide APIs for the indexer window."
+    },
+    {
+      "file": "002-headless-meson.patch",
+      "paths": ["src/meson.build"],
+      "rationale": "Select Windows sources and static linkage, link Shlwapi and Pathcch, and keep the retry implementation with the indexer.",
+      "tests": "Configure and compile Windows headless targets on x64 and ARM64. Check recollq and recollindex help and Linux headless compilation.",
+      "remove_when": "Upstream supports the same headless targets, dependencies and retry source placement."
+    },
+    {
+      "file": "003-python-cpp20.patch",
+      "paths": ["src/python/recoll/meson.build"],
+      "rationale": "Compile the Python extension with C++20 as required by its Recoll headers.",
+      "tests": "Build and import the packaged Python extension on Windows x64 and ARM64.",
+      "remove_when": "Upstream builds the extension with a sufficient C++ standard."
+    },
+    {
+      "file": "004-xapian-match-all.patch",
+      "paths": ["src/rcldb/searchdatatox.cpp"],
+      "rationale": "Construct the match-all query without linking to the exported Xapian Query::MatchAll data symbol.",
+      "tests": "Link Windows targets and exercise queries that match all documents or negate a term.",
+      "remove_when": "Upstream supports the Windows Xapian linkage with equivalent match-all semantics."
+    },
+    {
+      "file": "005-wide-find-data.patch",
+      "paths": ["src/utils/pathut.cpp"],
+      "rationale": "Match the file metadata helper parameter to the wide Win32 find-data type used by callers.",
+      "tests": "Build Windows targets and index a file under a Unicode path.",
+      "remove_when": "Upstream uses a compatible find-data type with the wide APIs."
+    },
+    {
+      "file": "006-windows-ionice.patch",
+      "paths": ["src/utils/rclionice.cpp"],
+      "rationale": "Exclude POSIX ionice on Windows while keeping the existing Unix implementations.",
+      "tests": "Build and start recollindex on Windows and build the Linux indexer.",
+      "remove_when": "Upstream provides equivalent platform guards or a supported Windows implementation."
+    }
+  ]
+}

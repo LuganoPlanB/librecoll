@@ -1,0 +1,34 @@
+diff --git a/src/common/rclinit.cpp b/src/common/rclinit.cpp
+index 3f892c186c637a9b237138eaf05cafaf00c659d7..9ba2cce546a1c7d51bfc13e64f8b7a9ecdb3dc04 100644
+--- a/src/common/rclinit.cpp
++++ b/src/common/rclinit.cpp
+@@ -209,7 +209,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd , UINT msg , WPARAM wParam, LPARAM lParam
+     }
+     break;
+     default:
+-        return DefWindowProc(hwnd, msg, wParam, lParam);
++        return DefWindowProcW(hwnd, msg, wParam, lParam);
+     }
+     return TRUE;
+ }
+@@ -217,16 +217,16 @@ LRESULT CALLBACK MainWndProc(HWND hwnd , UINT msg , WPARAM wParam, LPARAM lParam
+ bool CreateInvisibleWindow()
+ {
+     HWND hwnd;
+-    WNDCLASS wc = {0,0,0,0,0,0,0,0,0,0};
++    WNDCLASSW wc = {0,0,0,0,0,0,0,0,0,0};
+ 
+     wc.lpfnWndProc = (WNDPROC)MainWndProc;
+     wc.hInstance = GetModuleHandle(NULL);
+-    wc.hIcon = LoadIcon(GetModuleHandle(NULL), L"TestWClass");
++    wc.hIcon = LoadIconW(GetModuleHandle(NULL), L"TestWClass");
+     wc.lpszClassName = L"TestWClass";
+-    RegisterClass(&wc);
++    RegisterClassW(&wc);
+ 
+     hwnd =
+-        CreateWindowEx(0, L"TestWClass", L"TestWClass", WS_OVERLAPPEDWINDOW,
++        CreateWindowExW(0, L"TestWClass", L"TestWClass", WS_OVERLAPPEDWINDOW,
+                        CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                        CW_USEDEFAULT, (HWND) NULL, (HMENU) NULL,
+                        GetModuleHandle(NULL), (LPVOID) NULL);

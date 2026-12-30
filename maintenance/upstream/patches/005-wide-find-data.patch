@@ -1,0 +1,13 @@
+diff --git a/src/utils/pathut.cpp b/src/utils/pathut.cpp
+index 0c8172357415c9d5fc0ddc3ecb31a02cb3a8150c..ff4c6b18abea53d084908d02ffba3511e13afb71 100644
+--- a/src/utils/pathut.cpp
++++ b/src/utils/pathut.cpp
+@@ -178,7 +178,7 @@ static time_t FileTimeToUnixTime(const FILETIME *ft)
+ 
+ // Populate our close-to-POSIX PathStat struct from Windows FIND_DATA, as returned from
+ // e.g. Find(First/Next)FileW()
+-void MapWinFindDataToStat(const WIN32_FIND_DATA *fd, struct PathStat *pstp)
++void MapWinFindDataToStat(const WIN32_FIND_DATAW *fd, struct PathStat *pstp)
+ {
+     memset(pstp, 0, sizeof(struct PathStat));
+     pstp->pst_size = ((unsigned __int64)fd->nFileSizeHigh << 32) | fd->nFileSizeLow;

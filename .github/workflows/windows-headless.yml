@@ -10,8 +10,40 @@ permissions:
   contents: read
 
 jobs:
+  verify-upstream:
+    name: Verify the Recoll source and patch series
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Acquire the pinned upstream commit
+        shell: bash
+        run: |
+          pin=$(python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          lock = json.loads(Path("maintenance/upstream/upstream.lock.json").read_bytes())
+          commit = lock["upstream"]["commit"]
+          if not re.fullmatch(r"[0-9a-f]{40}", commit):
+              raise SystemExit("Recoll lock must contain a full commit ID")
+          print(commit)
+          PY
+          )
+          upstream="$RUNNER_TEMP/recoll-upstream.git"
+          git init --quiet --bare --template= "$upstream"
+          git -C "$upstream" fetch --no-tags --depth=1 --no-recurse-submodules -- \
+            https://framagit.org/medoc92/recoll.git "$pin:refs/recoll/pin"
+
+      - name: Verify fork reconstruction
+        shell: bash
+        run: python3 maintenance/upstream/sync.py verify --upstream "$RUNNER_TEMP/recoll-upstream.git"
+
   build:
     name: Windows ${{ matrix.arch }}
+    needs: verify-upstream
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
