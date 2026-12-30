@@ -628,9 +628,13 @@ class PDFExtractor:
         html, isempty = self._fixhtml(BytesIO(data))
 
         self.config.setKeyDir(os.path.dirname(self.filename))
-        forceocr = rclexecm.configparamtrue(self.config.getConfParam("pdfforceocr"))
-        if forceocr or isempty:
-            if rclexecm.configparamtrue(self.config.getConfParam("pdfocr")):
+        if rclexecm.configparamtrue(self.config.getConfParam("pdfocr")):
+            if os.path.isfile(os.path.join(_execdir, "rclbundleocr.py")):
+                # The bundle OCRs only pages with no indexed PDF text, even
+                # when the profile was migrated with pdfforceocr enabled.
+                from rclbundleocr import augment_pdf
+                html = augment_pdf(self.em, self.config, self.filename, html, poppler_tool("pdftoppm"))
+            elif isempty or rclexecm.configparamtrue(self.config.getConfParam("pdfforceocr")):
                 cmd = [sys.executable, os.path.join(_execdir, "rclocr.py"), self.filename, ]
                 try:
                     data = rclexecm.bounded_output(cmd, self.output_limit)

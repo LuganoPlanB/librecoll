@@ -1,0 +1,37 @@
+diff --git a/src/filters/rclimgp.py b/src/filters/rclimgp.py
+index e4c015bb0661d8238262864b83e41f494e6e3035..93a8cd9eae856bf6cf707942dd84df7ba1861a07 100755
+--- a/src/filters/rclimgp.py
++++ b/src/filters/rclimgp.py
+@@ -162,5 +162,10 @@ class ImgTagExtractor(RclBaseHandler):
+ if __name__ == "__main__":
+     _execdir = os.path.dirname(sys.argv[0])
+     proto = rclexecm.RclExecM()
+-    extract = ImgTagExtractor(proto)
++    if os.path.isfile(os.path.join(_execdir, "rclimagetags.py")):
++        # The headless bundle provides its own metadata and bounded OCR reader.
++        from rclimagetags import ImageTagExtractor
++        extract = ImageTagExtractor(proto)
++    else:
++        extract = ImgTagExtractor(proto)
+     rclexecm.main(proto, extract)
+diff --git a/src/filters/rclpdf.py b/src/filters/rclpdf.py
+index 1a51e79269639a052293ea2d9246ed912ac7e96a..38477c417e794eeac3f21b9ce9ca02a78f19dd3c 100755
+--- a/src/filters/rclpdf.py
++++ b/src/filters/rclpdf.py
+@@ -628,9 +628,13 @@ class PDFExtractor:
+         html, isempty = self._fixhtml(BytesIO(data))
+ 
+         self.config.setKeyDir(os.path.dirname(self.filename))
+-        forceocr = rclexecm.configparamtrue(self.config.getConfParam("pdfforceocr"))
+-        if forceocr or isempty:
+-            if rclexecm.configparamtrue(self.config.getConfParam("pdfocr")):
++        if rclexecm.configparamtrue(self.config.getConfParam("pdfocr")):
++            if os.path.isfile(os.path.join(_execdir, "rclbundleocr.py")):
++                # The bundle OCRs only pages with no indexed PDF text, even
++                # when the profile was migrated with pdfforceocr enabled.
++                from rclbundleocr import augment_pdf
++                html = augment_pdf(self.em, self.config, self.filename, html, poppler_tool("pdftoppm"))
++            elif isempty or rclexecm.configparamtrue(self.config.getConfParam("pdfforceocr")):
+                 cmd = [sys.executable, os.path.join(_execdir, "rclocr.py"), self.filename, ]
+                 try:
+                     data = rclexecm.bounded_output(cmd, self.output_limit)

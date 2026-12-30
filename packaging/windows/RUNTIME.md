@@ -125,6 +125,58 @@ converter immediately if that byte is present. Document and metadata
 payloads share the same item allowance. Small protocol control fields
 remain available to report completion or failure at the boundary.
 
+### Media metadata
+
+`media_inputs.py --arch x86_64 --output INPUTS` acquires the locked Pillow
+and Mutagen wheels. Use `--arch arm64` for ARM64 and pass the cache to
+staging with `--media-inputs INPUTS`. Staging verifies the input SHA-256
+values, checks each Pillow extension's architecture and imports, and
+keeps both wheel licenses in the isolated interpreter. See the `media`
+and `pe` entries of `runtime-inputs.json` for exact provenance and hashes.
+
+The headless Windows package dispatches JPEG and PNG to a bundled Pillow
+filter. It reads JPEG EXIF, IPTC and XMP descriptions, titles, creators and
+keywords, and PNG text and XMP tags. The existing Recoll audio filter uses
+Mutagen for MP3 ID3 and MP4 tags, including video-only MP4 files. These
+metadata paths work offline with OCR and speech transcription disabled.
+
+### Optional OCR pack
+
+The separate `recoll-headless-windows-ocr-ARCH.zip` contains Tesseract
+5.5.6, its private DLLs and English, Italian, French and German language
+models. Extract the matching architecture's ZIP into the core package root
+when provisioning the package. Its files all live under
+`Share/filters/ocr-tools`. The core package remains usable on its own.
+
+`ocr_pack.py --arch ARCH --inputs INPUTS --acquire` acquires the pinned
+MSYS2 inputs. To build the ZIP offline, use the same arguments with
+`--output ZIP --readobj LLVM_READOBJ --tar TAR` in place of `--acquire`.
+The overlay manifest records the engine input packages, PE architectures,
+imports, resource hashes and language archive and payload digests.
+
+Enable OCR in your writable profile's `recoll.conf`. Both switches default
+to off. Set either switch independently.
+
+```ini
+imgocr = 1
+pdfocr = 1
+tesseractlang = eng
+```
+
+Select `eng`, `ita`, `fra` or `deu`, or combine languages such as
+`eng+ita`. The bundle recognizes text in JPEG and PNG images. For PDFs it
+uses Poppler and only rasterizes pages without an extracted text layer,
+including those in mixed documents. The headless bundle preserves existing
+PDF text even if a migrated profile has `pdfforceocr` enabled. If the pack
+or a selected model is missing, the log names the missing resource and the
+metadata and PDF text handlers continue.
+
+The cache lives in `bundle-ocr-cache` under the profile. It keys results by
+file contents, page, OCR pack, selected models and rasterizer. Language or
+input changes invalidate a cached result. Reindex existing documents after
+changing OCR configuration. No cache is created for disabled OCR, missing
+models or born-digital PDF pages.
+
 [cpython]: https://www.python.org/ftp/python/3.11.9/windows-3.11.9.json
 
 ## Native offline replay
@@ -175,6 +227,33 @@ metadata output at and over the byte limit. Timeout and cancellation fixtures ho
 then verify cleanup. The healthy witness runs inside the same indexing
 invocation as the timeout so the replay's outer job cannot mask a leak.
 
+Run `media_probe.py` with the same two relocated packages, ZIP digest and a
+separate report path. The probe checks fielded and full-text queries for
+tagged JPEG, PNG, MP3 and MP4 inputs, filename queries for valid untagged
+inputs, and filter diagnostics for truncated inputs. Repeat on each native
+architecture. The tiny bundled test assets contain original black images,
+silence and a black video frame with no audio. They need no fixture generator
+or media encoder at replay time.
+
+For native OCR replay, provision two protected relocations with the overlay
+and a protected copy of the core alone. For the missing-language case, have
+the provisioning administrator extract the same core and overlay to a
+fourth independent location, remove only
+`Share/filters/ocr-tools/tessdata/fra.traineddata`, and apply the same
+read-only permissions as for the other trees. Keep its parent directory
+protected against deleting the package directory. The probe verifies both ZIP
+hashes, every tree's contents and access permissions before starting Recoll.
+
+```powershell
+& 'C:\ReplayInputs\Python311\python.exe' -IB packaging/windows/ocr_probe.py `
+  --arch x86_64 --zip 'C:\ReplayInputs\recoll-headless-windows-x86_64.zip' `
+  --sha256 $ReviewedZipHash --ocr-zip 'C:\ReplayInputs\recoll-headless-windows-ocr-x86_64.zip' `
+  --ocr-sha256 $ReviewedOcrHash --package 'C:\ReplayInputs\搬送 one\Recoll' `
+  --package 'C:\ReplayInputs\移設 two\Recoll' --core-only 'C:\ReplayInputs\基本 only\Recoll' `
+  --missing-language 'C:\ReplayInputs\仏語 missing\Recoll' `
+  --report 'C:\ReplayResults\ocr-x86_64.json'
+```
+
 During a native build, `--build-check` exercises help and import in the
 staged build tree. Its `build-only` report carries those three checks.
 Offline acceptance requires the separate replay against both read-only
@@ -187,8 +266,13 @@ the bundle. Each successful query identifies the exact file and internal
 path, including EPUB chapters and the item inside the attached ZIP.
 The replay checks binary Word 97 DOC, RTF title and character handling,
 calendar events and tasks, Markdown tags and large XLSX content and title.
-It removes the Antiword UTF-8 map and UnRTF Symbol map from a separate
-scratch copy and verifies both diagnostics and continued text indexing.
+For the missing-maps case, have the provisioning administrator extract the
+same core ZIP to a third independent location and remove only
+`Share/filters/document-tools/share/antiword/UTF-8.txt` and
+`Share/filters/document-tools/share/unrtf/SYMBOL.charmap`. Apply the same
+read-only permissions as for the other trees, including protection against
+deleting the package root from its parent. The replay verifies this tree
+before checking both diagnostics and continued text indexing.
 
 ```powershell
 & 'C:\ReplayInputs\Python311\python.exe' -IB packaging/windows/document_probe.py `
@@ -196,6 +280,7 @@ scratch copy and verifies both diagnostics and continued text indexing.
   --sha256 $ReviewedZipHash `
   --package 'C:\ReplayInputs\搬送 one\Recoll' `
   --package 'C:\ReplayInputs\移設 two\Recoll' `
+  --missing-maps 'C:\ReplayInputs\地図 missing\Recoll' `
   --report 'C:\ReplayResults\documents-x86_64.json'
 ```
 
