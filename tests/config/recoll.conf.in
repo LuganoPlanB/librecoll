@@ -5,12 +5,12 @@ cachedir = @RECOLL_TESTCACHEDIR@
 
 loglevel = 3
 logfilename = @TMPDIR@/logrcltst
+idxloglevel = 3
 idxlogfilename = @TMPDIR@/idxlogrcltst
 
 daemloglevel = 3
 daemlogfilename = @TMPDIR@/rclmontrace
 
-systemfilecommand = xdg-mime query filetype
 # This is the default on unix but not windows, and needed for windows test
 # to succeed
 usesystemfilecommand = 1
@@ -21,6 +21,8 @@ indexStripChars = 1
 detectxattronly = 1
 
 topdirs = @RECOLL_TESTDATA@
+
+pyvirtualenv = @RECOLL_VENV@
 
 #thrQSizes = -1 -1 -1
 idxflushmbs=200
@@ -36,6 +38,7 @@ skippedNames- = recoll.ini
 noContentSuffixes+ = .nosuff
 # Removing from noContentSuffixes
 noContentSuffixes- = .md5
+sofficecmd=@SOFFICECMD@
 
 # Comics_12 causes rclppt to loop. We keep it around for general testing
 # but it takes too much time when running the test-set
@@ -61,6 +64,7 @@ pdfattach = 1
 ocrprogs = tesseract
 pdfocr = 1
 pdfocrlang = eng
+@TESSERACTCMD@
 
 [@RECOLL_TESTDATA@/utf8]
 defaultcharset = utf-8

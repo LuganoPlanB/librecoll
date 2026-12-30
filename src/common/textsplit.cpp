@@ -37,6 +37,7 @@
 #include "cjksplitter.h"
 #include "kosplitter.h"
 #include "cnsplitter.h"
+#include "jasplitter.h"
 
 using namespace std;
 
@@ -46,14 +47,11 @@ using namespace std;
 // light-weight than a full-blown Unicode approach (ICU...)
 
 
-// Decide if we treat katakana as western scripts, splitting into words instead of n-grams. This is
-// not absurd (katakana is a kind of alphabet, albeit phonetic and syllabic and is mostly used to
-// transcribe western words), but it does not work well because japanese uses separator-less
-// compound katakana words, and because the plural terminaisons are irregular and would need a
-// specialized stemmer. So we for now process katakana as the rest of cjk, using ngrams. This would
-// change if we used an external "intelligent" segmenter like is possible for Hangul. Then Katakana
-// processing would depend on the configuration and not a hard ifdef.
-#undef KATAKANA_AS_WORDS
+// Decide if we treat Japanese (katakana+hiragana) as western scripts, splitting into words instead
+// of n-grams. We set this at compile time, and the actual processing is decided by the
+// configuration. If configured, we use Mecab to split Japanese. There is still a problem with Kanji
+// as these can not be identified as Japanese or Chinese, and are actually treated as Chinese.
+#define JAPANESE_AS_WORDS
 
 // Same for Korean syllabic, and same problem. However we have a runtime option to use an external
 // text analyser for Hangul, so this is defined at compile time.
@@ -80,8 +78,8 @@ int  TextSplit::o_CJKNgramLen{2};
 bool TextSplit::o_noNumbers{false};
 bool TextSplit::o_deHyphenate{false};
 // Max word size in Unicode characters
-int  TextSplit::o_maxWordLength{40};
-int  TextSplit::o_maxWordsInSpan{6};
+size_t  TextSplit::o_maxWordLength{40};
+size_t  TextSplit::o_maxWordsInSpan{6};
 // Do we produce spans like 12-34-56?
 bool TextSplit::o_numberDashSpans{false};
 
@@ -90,14 +88,21 @@ static bool o_haveidxpunct;
 
 static bool o_exthangultagger{false};
 static bool o_extchinesetagger{false};
+static bool o_extjapanesetagger{false};
 
 // This is changed to 0 if _ is processed as a letter
 static char underscoreatend = '_';
 
 void TextSplit::staticConfInit(RclConfig *config)
 {
-    config->getConfParam("maxtermlength", &o_maxWordLength);
-    config->getConfParam("maxwordsinspan", &o_maxWordsInSpan);
+    int maxwordlength;
+    if (config->getConfParam("maxtermlength", &maxwordlength)) {
+        o_maxWordLength = std::max(1, maxwordlength);
+    }
+    int maxwordsinspan;
+    if (config->getConfParam("maxwordsinspan", &maxwordsinspan)) {
+        o_maxWordsInSpan = std::max(1, maxwordsinspan);
+    }
     config->getConfParam("numberdashspans", &o_numberDashSpans);
 
     std::string sidxpunct;
@@ -117,8 +122,7 @@ void TextSplit::staticConfInit(RclConfig *config)
         o_processCJK = true;
         int ngramlen;
         if (config->getConfParam("cjkngramlen", &ngramlen)) {
-            o_CJKNgramLen = ngramlen <= CJKSplitter::max_ngramlen() ?
-                ngramlen : CJKSplitter::max_ngramlen();
+            o_CJKNgramLen = std::max(1, std::min(ngramlen, CJKSplitter::max_ngramlen()));
         }
     }
 
@@ -160,6 +164,12 @@ void TextSplit::staticConfInit(RclConfig *config)
     if (!chinesetagger.empty()) {
         o_extchinesetagger = true;
         cnStaticConfInit(config, chinesetagger);
+    }
+    string japanesetagger;
+    config->getConfParam("japanesetagger", japanesetagger);
+    if (!japanesetagger.empty()) {
+        o_extjapanesetagger = true;
+        jaStaticConfInit(config, japanesetagger);
     }
 }
 
@@ -311,15 +321,21 @@ int TextSplit::whatcc(unsigned int c)
 // We should probably map 'fullwidth ascii variants' and 'halfwidth
 // katakana variants' to something else.  Look up "Kuromoji" Lucene
 // filter, KuromojiNormalizeFilter.java
-// 309F is Hiragana.
 #define UNICODE_IN_KATAKANA_RANGE(p)            \
-    ((p) != 0x309F &&                           \
-     (((p) >= 0x3099 && (p) <= 0x30FF) ||       \
-      ((p) >= 0x31F0 && (p) <= 0x31FF)))
-#ifdef KATAKANA_AS_WORDS
-#define UNICODE_IS_KATAKANA(p)  UNICODE_IN_KATAKANA_RANGE(p)
+     (((p) >= 0x30A0 && (p) <= 0x30FF) ||       \
+      ((p) >= 0x31F0 && (p) <= 0x31FF))
+#define UNICODE_IN_HIRAGANA_RANGE(p)            \
+    ((p) >= 0x3040 && (p) <= 0x309F)
+#define UNICODE_IN_JAPANESE_RANGE(p) (UNICODE_IN_KATAKANA_RANGE(p) || UNICODE_IN_HIRAGANA_RANGE(p))
+// If we are using a japanese tagger, we have to send it the Chinese characters too, esp. because
+// jasplitter does not break on kanji, so we may have cases where a search term beginning with kanji
+// is treated as ngrams at query time, but possibly as japanese when found in context, yielding no
+// hits.
+#ifdef JAPANESE_AS_WORDS
+#define UNICODE_IS_JAPANESE(p)  (o_extjapanesetagger && UNICODE_IS_CJK(p) && \
+                                 !UNICODE_IN_HANGUL_RANGE(p))
 #else
-#define UNICODE_IS_KATAKANA(p) false
+#define UNICODE_IS_JAPANESE(p) false
 #endif
 
 // Hangul ranges and options. If no external tagger is configured, we process HANGUL as generic CJK
@@ -339,7 +355,7 @@ int TextSplit::whatcc(unsigned int c)
 
 // Chinese ranges: everything in CJK range defined above which is not Katakana or Hangul
 #define UNICODE_IN_CHINESE_RANGE(p) \
-    (UNICODE_IS_CJK(p) && !(UNICODE_IN_KATAKANA_RANGE(p) || UNICODE_IN_HANGUL_RANGE(p)))
+    (UNICODE_IS_CJK(p) && !(UNICODE_IN_JAPANESE_RANGE(p) || UNICODE_IN_HANGUL_RANGE(p)))
 #ifdef CHINESE_AS_WORDS
 // If we are not using an external text splitter, IS_CJK will be true and IS_CHINESE false
 #define UNICODE_IS_CHINESE(p) (o_extchinesetagger && UNICODE_IN_CHINESE_RANGE(p))
@@ -377,6 +393,8 @@ int TextSplit::whatcc(unsigned int c)
 #define UNICODE_IS_TESTNGRAM(p) false
 #endif
 
+// The method versions of the macros are used by, e.g., the external splitters (e.g. to decide when
+// they're done), and misc. other places.
 bool TextSplit::isSpace(int c)
 {
     return whatcc(c) == SPACE;
@@ -389,10 +407,10 @@ bool TextSplit::noStemming(int c)
 {
     return UNICODE_IS_CJK(c) || UNICODE_IS_OTHER_NGRAM(c);
 }
-bool TextSplit::isKATAKANA(int c)
+bool TextSplit::isJAPANESE(int c)
 {
     PRETEND_USE(c);
-    return UNICODE_IS_KATAKANA(c);
+    return UNICODE_IS_JAPANESE(c);
 }
 bool TextSplit::isHANGUL(int c)
 {
@@ -407,7 +425,7 @@ bool TextSplit::isCHINESE(int c)
 bool TextSplit::isNGRAMMED(int c)
 {
     return UNICODE_IS_OTHER_NGRAM(c) || UNICODE_IS_TESTNGRAM(c) || 
-        (UNICODE_IS_CJK(c) && !UNICODE_IS_KATAKANA(c) && !UNICODE_IS_HANGUL(c) &&
+        (UNICODE_IS_CJK(c) && !UNICODE_IS_JAPANESE(c) && !UNICODE_IS_HANGUL(c) &&
          !UNICODE_IS_CHINESE(c));
 }
 
@@ -415,11 +433,11 @@ bool TextSplit::isNGRAMMED(int c)
 // This is used to detect katakana/other transitions, which must trigger a word split (there is not
 // always a separator, and katakana is otherwise treated like other, in the same routine, unless CJK
 // which has its span reader causing a word break)
-enum CharSpanClass {CSC_OTHER, CSC_HANGUL, CSC_CHINESE, CSC_CJK, CSC_KATAKANA, CSC_OTHERNGRAM,
+enum CharSpanClass {CSC_OTHER, CSC_HANGUL, CSC_CHINESE, CSC_CJK, CSC_JAPANESE, CSC_OTHERNGRAM,
                     CSC_TESTNGRAM};
 std::vector<CharFlags> csc_names {
     CHARFLAGENTRY(CSC_HANGUL), CHARFLAGENTRY(CSC_CHINESE), CHARFLAGENTRY(CSC_CJK),
-    CHARFLAGENTRY(CSC_KATAKANA), CHARFLAGENTRY(CSC_OTHER), CHARFLAGENTRY(CSC_OTHERNGRAM),
+    CHARFLAGENTRY(CSC_JAPANESE), CHARFLAGENTRY(CSC_OTHER), CHARFLAGENTRY(CSC_OTHERNGRAM),
     CHARFLAGENTRY(CSC_TESTNGRAM)};
 
 // Final term checkpoint: do some checking (the kind which is simpler to do here than in the main
@@ -440,8 +458,8 @@ inline bool TextSplit::emitterm(bool isspan, const string& w, int pos, size_t bt
     // If the size in bytes is > max size in unicode chars, compute the Unicode length.
     // The bytes test saves a bit of CPU as most words will skip the unicode test.
     // In theory we know the character size, but in practise, it was lost somewhere in the maze.
-    if (w.size() == 0 || w.size() >= (size_t)o_maxWordLength) {
-        int l = utf8len(w);
+    if (w.size() == 0 || w.size() >= o_maxWordLength) {
+        size_t l = utf8len(w);
         if (l == 0 || l > o_maxWordLength) {
             discarded(w, pos, btstart, btend, WORD_TOO_LONG);
             return true;
@@ -507,7 +525,7 @@ bool TextSplit::words_from_span(size_t bp)
         std::cerr << " [" << beg << " " << nd << "] ";
     cerr << "\n";
 #endif
-    int spanwords = int(m_words_in_span.size());
+    size_t spanwords = m_words_in_span.size();
     // It seems that something like: tv_combo-sample_util.Po@am_quote can get the splitter to call
     // doemit with a span of '@' and words_in_span==0, which then causes a crash when accessing
     // words_in_span[0] if the stl assertions are active (e.g. Fedora RPM build). Not too sure what
@@ -515,30 +533,54 @@ bool TextSplit::words_from_span(size_t bp)
     if (spanwords == 0) {
         return true;
     }
+    for (const auto& word : m_words_in_span) {
+        if (word.first > word.second || word.second > m_span.size()) {
+            LOGERR("TextSplit::words_from_span: invalid word offsets " << word.first << ":" <<
+                   word.second << " for span size " << m_span.size() << "\n");
+            return false;
+        }
+    }
+    if (bp < m_span.size()) {
+        LOGERR("TextSplit::words_from_span: invalid span end offset " << bp << " for span size " <<
+               m_span.size() << "\n");
+        return false;
+    }
+
     int pos = m_spanpos;
     // Byte position of the span start
     size_t spboffs = bp - m_span.size();
 
-    if (o_deHyphenate && spanwords == 2 && m_span[m_words_in_span[0].second] == '-') {
-        unsigned int s0 = m_words_in_span[0].first;
-        unsigned int l0 = m_words_in_span[0].second - m_words_in_span[0].first;
-        unsigned int s1 = m_words_in_span[1].first;
-        unsigned int l1 = m_words_in_span[1].second - m_words_in_span[1].first;
+    if (o_deHyphenate && spanwords == 2 && m_words_in_span[0].second < m_span.size() &&
+        m_span[m_words_in_span[0].second] == '-') {
+        size_t s0 = m_words_in_span[0].first;
+        size_t l0 = m_words_in_span[0].second - m_words_in_span[0].first;
+        size_t s1 = m_words_in_span[1].first;
+        size_t l1 = m_words_in_span[1].second - m_words_in_span[1].first;
         string word = m_span.substr(s0, l0) + m_span.substr(s1, l1);
-        if (l0 && l1) 
+        if (l0 && l1)
             emitterm(false, word, m_spanpos, spboffs, spboffs + m_words_in_span[1].second);
     }
 
-    for (int i = 0; i < ((m_flags&TXTS_ONLYSPANS) ? 1 : spanwords); i++) {
-        int deb = m_words_in_span[i].first;
+    for (size_t i = 0; i < ((m_flags&TXTS_ONLYSPANS) ? 1 : spanwords); i++) {
+        size_t deb = m_words_in_span[i].first;
         bool noposinc = m_words_in_span[i].second == deb;
-        for (int j = ((m_flags&TXTS_ONLYSPANS) ? spanwords-1 : i);
+        for (size_t j = ((m_flags&TXTS_ONLYSPANS) ? spanwords-1 : i);
              j < ((m_flags&TXTS_NOSPANS) ? i+1 : spanwords);
              j++) {
-            int fin = m_words_in_span[j].second;
-            if (fin - deb > int(m_span.size()))
-                break;
-            if (!emitterm(j != i+1, m_span.substr(deb, fin-deb), pos, spboffs+deb, spboffs+fin))
+            size_t fin = m_words_in_span[j].second;
+            if (deb > fin) {
+                LOGERR("TextSplit::words_from_span: reversed word offsets " << deb << ":" << fin <<
+                       "\n");
+                return false;
+            }
+            bool ok;
+            if (deb == 0 && fin == m_span.size()) {
+                // Avoid substr if whole span
+                ok = emitterm(j != i+1, m_span, pos, spboffs+deb, spboffs+fin);
+            } else {
+                ok = emitterm(j != i+1, m_span.substr(deb, fin-deb), pos, spboffs+deb, spboffs+fin);
+            }
+            if (!ok)
                 return false;
         }
         if (!noposinc)
@@ -564,11 +606,17 @@ bool TextSplit::words_from_span(size_t bp)
 // @param bp        The current BYTE position in the stream (it's beyond the current span data).
 inline bool TextSplit::doemit(bool spanerase, size_t _bp)
 {
-    int bp = int(_bp);
+    size_t bp = _bp;
     LOGDEB2("TextSplit::doemit: sper " << spanerase << " bp " << bp <<
             " spp " << m_spanpos << " spanwords " << m_words_in_span.size() <<
             " wS " << m_wordStart << " wL " << m_wordLen << " inn " <<
             m_inNumber << " span [" << m_span << "]\n");
+
+    if (bp < m_span.length()) {
+        LOGERR("TextSplit::doemit: invalid byte position " << bp << " for span size " <<
+               m_span.length() << "\n");
+        return false;
+    }
 
     if (m_wordLen) {
         // We have a current word. Remember it
@@ -576,24 +624,25 @@ inline bool TextSplit::doemit(bool spanerase, size_t _bp)
             m_words_in_span.push_back({m_wordStart, m_wordStart + m_wordLen});
             m_wordpos++;
         }
-        if (int(m_words_in_span.size()) >= o_maxWordsInSpan) {
+        if (m_words_in_span.size() >= o_maxWordsInSpan) {
             // Limit max span word count
             spanerase = true;
-            discarded(m_span, m_spanpos, m_words_in_span[0].first, m_words_in_span.back().second,
-                      LONG_SPAN_TRUNCATED);
+            size_t spboffs = bp - m_span.length();
+            discarded(m_span, m_spanpos, spboffs + m_words_in_span[0].first,
+                      spboffs + m_words_in_span.back().second, LONG_SPAN_TRUNCATED);
         }
         m_wordLen = m_wordChars = 0;
     }
 
     if (!spanerase) {
         // Not done with this span. Just update relative word start offset.
-        m_wordStart = int(m_span.length());
+        m_wordStart = m_span.length();
         return true;
     }
     
     // Span is done (too long or span-terminating character). Produce terms and reset it.
     string initials;
-    if (span_is_initials(initials)) {
+    if (m_words_in_span.size() > 1 && span_is_initials(initials)) {
         if (!emitterm(false, initials, m_spanpos, bp - m_span.length(), bp))
             return false;
     }
@@ -671,7 +720,7 @@ bool TextSplit::text_to_words(const string &in)
     bool softhyphenpending = false;
 
     Utf8Iter it(in);
-#if defined(KATAKANA_AS_WORDS) || defined(HANGUL_AS_WORDS) || defined(CHINESE_AS_WORDS)
+#if defined(JAPANESE_AS_WORDS) || defined(HANGUL_AS_WORDS) || defined(CHINESE_AS_WORDS)
     int prev_csc = -1;
 #endif
     int prevc = -1;
@@ -690,24 +739,35 @@ bool TextSplit::text_to_words(const string &in)
         // configured. In other words, CJK characters are processed by the generic ngram term
         // generator, except if a language-specific processor has been implemented and configured.
         bool gospecial = true;
-        if (UNICODE_IS_KATAKANA(c)) {
-            csc = CSC_KATAKANA;
+        if (c <= 127) {
+            LOGDEB1("GOT ASCII "  << std::hex << c << std::dec << '\n');
+            gospecial = false;
+            csc = CSC_OTHER;
         } else if (UNICODE_IS_HANGUL(c)) {
+            LOGDEB1("GOT HANGUL CHARACTER "  << std::hex << c << std::dec << '\n');
             csc = CSC_HANGUL;
+        } else if (UNICODE_IS_JAPANESE(c)) {
+            LOGDEB1("GOT JAPANESE CHARACTER "  << std::hex << c << std::dec << '\n');
+            csc = CSC_JAPANESE;
         } else if (UNICODE_IS_CHINESE(c)) {
+            LOGDEB1("GOT CHINESE CHARACTER "  << std::hex << c << std::dec << '\n');
             csc = CSC_CHINESE;
         } else if (UNICODE_IS_OTHER_NGRAM(c)) {
+            LOGDEB1("GOT OTHERNGRAM CHARACTER "  << std::hex << c << std::dec << '\n');
             csc = CSC_OTHERNGRAM;
         } else if (UNICODE_IS_TESTNGRAM(c)) {
+            LOGDEB1("GOT TESTNGRAM CHARACTER "  << std::hex << c << std::dec << '\n');
             csc = CSC_TESTNGRAM;
         } else if (UNICODE_IS_CJK(c)) {
+            LOGDEB1("GOT CJK CHARACTER "  << std::hex << c << std::dec << '\n');
             csc = CSC_CJK;
         } else {
+            LOGDEB1("GOT OTHER: " << std::hex << c << std::dec << '\n');
             gospecial = false;
             csc = CSC_OTHER;
         }
         if (o_processCJK && gospecial) {
-            // Using ngrams with possible exceptions for Hangul and Chinese if so configured.
+            // Using ngrams with possible exceptions if so configured.
 
             // Do like at EOF with the current non-cjk data.
             if (m_wordLen || m_span.length()) {
@@ -721,6 +781,13 @@ bool TextSplit::text_to_words(const string &in)
                 KOSplitter splt(*this);
                 if (!splt.text_to_words(it, &c, m_wordpos)) {
                     LOGERR("Textsplit: scan error in korean handler\n");
+                    return false;
+                }
+            } else if (csc == CSC_JAPANESE) {
+                // Same as above. Singleton splitter for now
+                JASplitter splt(*this);
+                if (!splt.text_to_words(it, &c, m_wordpos)) {
+                    LOGERR("Textsplit: scan error in japanese handler\n");
                     return false;
                 }
             } else if (csc == CSC_CHINESE) {
@@ -750,7 +817,7 @@ bool TextSplit::text_to_words(const string &in)
                 break;
         }
 
-#if defined(KATAKANA_AS_WORDS) || defined(HANGUL_AS_WORDS) || defined(CHINESE_AS_WORDS)
+#if defined(JAPANESE_AS_WORDS) || defined(HANGUL_AS_WORDS) || defined(CHINESE_AS_WORDS)
         // Only needed if we have script transitions inside this
         // routine, else the call to cjk_to_words does the job (so do
         // nothing right after a CJK section). Because
@@ -910,7 +977,7 @@ bool TextSplit::text_to_words(const string &in)
                         m_inNumber = true;
                         m_wordLen += it.appendchartostring(m_span);
                     } else {
-                        m_words_in_span.push_back(pair<int,int>(m_wordStart, m_wordStart));
+                        m_words_in_span.push_back({m_wordStart, m_wordStart});
                         m_wordStart += it.appendchartostring(m_span);
                     }
                     STATS_INC_WORDCHARS;
@@ -1077,7 +1144,7 @@ bool TextSplit::hasVisibleWhite(const string &in)
 {
     Utf8Iter it(in);
     for (; !it.eof() && !it.error(); it++) {
-        unsigned int c = (unsigned char)*it;
+        unsigned int c = *it;
         if (c == (unsigned int)-1) {
             LOGERR("hasVisibleWhite: error while scanning UTF-8 string\n");
             return false;

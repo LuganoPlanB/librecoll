@@ -27,20 +27,23 @@
 
 #include "ui_configswitch.h"
 
+#include "rclmain_w.h"
+
 class QCompleter;
 class QString;
 
 class ConfigSwitchW : public QDialog, public Ui::ConfigSwitchDLG {
     Q_OBJECT
 public:
-    ConfigSwitchW(QWidget* parent = 0) 
-        : QDialog(parent) {
+    ConfigSwitchW(RclMain* parent) 
+        : QDialog(parent), m_parent(parent) {
         setupUi(this);
         init();
     }
 private slots:
     virtual void done(int);
 private:
+    RclMain *m_parent;
     void init();
     QStringList m_qdirs;
 };

@@ -25,7 +25,7 @@ project(
     license: 'GPL 2+',
     # We'd like to use version: files('RECOLL-VERSION.txt') but this is a 0.57 feature. 
     # Ubuntu focal has 0.53 and is supported until 2025-04.
-    version: '1.43.14', # VERSIONCOMMENT keep this here, used by setversion.sh
+    version: '1.46.3', # VERSIONCOMMENT keep this here, used by setversion.sh
     # Note: follow_symlinks will be needed in the future but not supported by all the versions we
     # need at the moment
     default_options: ['cpp_std=c++17', 'buildtype=debugoptimized',
@@ -114,12 +114,14 @@ if get_option('ext4-birthtime')
 # Enable the statx use in pathut.cpp. Only needed for the lib.
     defineslist += '-DENABLE_STATX'
 endif
+if get_option('moobfs')
+   defineslist += '-DENABLE_MOOBFS'
+endif
 
 add_project_arguments(
     defineslist,
     language: 'cpp',
 )
-
 
 recoll_conf = configuration_data()
 recoll_conf.set_quoted('PACKAGE_VERSION', meson.project_version())
@@ -287,10 +289,12 @@ librecoll_sources = [
     'bincimapmime/mime-parseonlyheader.cc',
     'bincimapmime/mime-printbody.cc',
     'bincimapmime/mime.cc',
+    'common/inituserconfig.cpp',
     'common/cjksplitter.cpp',
     'common/cnsplitter.cpp',
     'common/cstr.cpp',
     'common/firstmatchline.cpp',
+    'common/jasplitter.cpp',
     'common/kosplitter.cpp',
     'common/plaintorich.cpp',
     'common/rclconfig.cpp',
@@ -351,6 +355,7 @@ librecoll_sources = [
     'rcldb/searchdatatox.cpp',
     'rcldb/searchdataxml.cpp',
     'rcldb/stemdb.cpp',
+    'rcldb/stemmap.cpp',
     'rcldb/stoplist.cpp',
     'rcldb/synfamily.cpp',
     'unac/unac.cpp',
@@ -364,6 +369,7 @@ librecoll_sources = [
     'utils/cmdtalk.cpp',
     'utils/conftree.cpp',
     'utils/copyfile.cpp',
+    'utils/copytree.cpp',
     'utils/cpuconf.cpp',
     'utils/ecrontab.cpp',
     'utils/fileudi.cpp',
@@ -389,6 +395,9 @@ librecoll_sources = [
     'utils/zlibut.cpp',
 ]
 
+if get_option('moobfs')
+    librecoll_sources += 'internfile/moobfsxattrs.cpp'
+endif
 if host_machine.system() == 'darwin'
     librecoll_sources += 'internfile/finderxattr.cpp'
 endif
@@ -552,7 +561,7 @@ python = py_mod.find_installation(
 if get_option('python-module')
     subdir('python/recoll')
 endif   
-if get_option('python-aspell')
+if get_option('aspell') and get_option('python-aspell')
     subdir('python/pyaspell')
 endif
 if get_option('python-chm')
@@ -583,6 +592,8 @@ example_files = files(
 'sampleconf/backends',
 'sampleconf/fields',
 'sampleconf/fragment-buttons.xml',
+'sampleconf/fragment-buttons-zh.xml',
+'sampleconf/fragment-buttons-fr.xml',
 'sampleconf/mimeconf',
 'sampleconf/mimemap',
 'sampleconf/mimeview',
@@ -607,6 +618,18 @@ doc_files = files(
 'doc/user/usermanual.html',
 )
 install_data(doc_files, install_dir: get_option('datadir') / 'recoll' / 'doc')
+
+cn_doc_files = files(
+'doc/user/zh_CN/docbook-xsl.css',
+'doc/user/zh_CN/usermanual.html',
+)
+install_data(cn_doc_files, install_dir: get_option('datadir') / 'recoll' / 'doc' / 'zh_CN')
+
+#ru_doc_files = files(
+#'doc/user/ru/docbook-xsl.css',
+#'doc/user/ru/usermanual.html',
+#)
+#install_data(ru_doc_files, install_dir: get_option('datadir') / 'recoll' / 'doc' / 'ru')
 
 if get_option('indexer') and get_option('systemd')
    install_data('index/recollindex@.service', install_dir: get_option('systemd-system-unit-dir'))

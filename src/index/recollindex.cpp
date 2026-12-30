@@ -30,9 +30,9 @@
 #include <getopt.h>
 
 #include <iostream>
-#include <list>
 #include <string>
 #include <cstdlib>
+#include <vector>
 
 using namespace std;
 
@@ -59,6 +59,7 @@ using namespace std;
 #include "circache.h"
 #include "idxdiags.h"
 #include "conftree.h"
+#include "wmain.h"
 
 // Command line options
 static int     op_flags;
@@ -94,7 +95,9 @@ static int     op_flags;
 #define OPTVAL_DIAGS_DIAGSFILE 1003
 #define OPTVAL_NOPURGE 1004
 #define OPTVAL_STOP 1005
+#define OPTVAL_WEBCACHE_FREEABLE 1006
 static struct option long_options[] = {
+    {"webcache-freeable", 0, nullptr, OPTVAL_WEBCACHE_FREEABLE},
     {"webcache-compact", 0, nullptr, OPTVAL_WEBCACHE_COMPACT},
     {"webcache-burst", required_argument, nullptr, OPTVAL_WEBCACHE_BURST},
     {"notindexed", 0, nullptr, OPTVAL_DIAGS_NOTINDEXED},
@@ -220,7 +223,7 @@ static void setMyPriority(const RclConfig *config)
 
 class MakeListWalkerCB : public FsTreeWalkerCB {
 public:
-    MakeListWalkerCB(list<string>& files, const vector<string>& selpats)
+    MakeListWalkerCB(vector<string>& files, const vector<string>& selpats)
         : m_files(files), m_pats(selpats) {}
     virtual FsTreeWalker::Status processone(
         const string& fn, FsTreeWalker::CbFlag flg, const struct PathStat&) override {
@@ -238,7 +241,7 @@ public:
         }
         return FsTreeWalker::FtwOk;
     }
-    list<string>& m_files;
+    vector<string>& m_files;
     const vector<string>& m_pats;
 };
 
@@ -247,7 +250,7 @@ public:
 // less powerful)
 bool recursive_index(RclConfig *config, const string& top, const vector<string>& selpats)
 {
-    list<string> files;
+    vector<string> files;
     MakeListWalkerCB cb(files, selpats);
     FsTreeWalker walker;
     walker.walk(top, cb);
@@ -271,7 +274,7 @@ bool recursive_index(RclConfig *config, const string& top, const vector<string>&
 // this case we're called repeatedly in the same process, and the
 // confindexer is only created once by makeIndexerOrExit (but the db closed and
 // flushed every time)
-bool indexfiles(RclConfig *config, list<string> &filenames, int flags)
+bool indexfiles(RclConfig *config, vector<string> &filenames, int flags)
 {
     if (filenames.empty())
         return true;
@@ -293,7 +296,7 @@ bool indexfiles(RclConfig *config, list<string> &filenames, int flags)
 }
 
 // Delete a list of files. Same comments about call contexts as indexfiles.
-bool purgefiles(RclConfig *config, list<string> &filenames)
+bool purgefiles(RclConfig *config, vector<string> &filenames)
 {
     if (filenames.empty())
         return true;
@@ -326,51 +329,46 @@ static bool createstemdb(RclConfig *config, const string &lang)
 // path) or fail.
 // In addition, topdirs, skippedPaths, daemSkippedPaths entries should
 // match existing files or directories. Warn if they don't
-static bool checktopdirs(RclConfig *config, vector<string>& nonexist)
+static bool checktopdirs(RclConfig *config, vector<string>& nonexist, std::string& reason)
 {
-    if (!config->getConfParam("topdirs", &o_topdirs)) {
-        cerr << "No 'topdirs' parameter in configuration\n";
-        LOGERR("recollindex:No 'topdirs' parameter in configuration\n");
+    o_topdirs = config->getTopdirs();
+    if (o_topdirs.empty()) {
+        reason = "No 'topdirs' (start directories) parameter found in configuration\n";
         return false;
     }
 
     // If a restricted list for real-time monitoring exists check that
     // all entries are descendants from a topdir
-    vector<string> mondirs;
-    if (config->getConfParam("monitordirs", &mondirs)) {
-        for (const auto& sub : mondirs) {
-            bool found{false};
-            for (const auto& top : o_topdirs) {
-                if (path_isdesc(top, sub)) {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                string s("Real time monitoring directory entry " + sub +
-                         " is not part of the topdirs tree\n");
-                cerr << s;
-                LOGERR(s);
-                return false;
+    bool allfound = true;
+    vector<string> mondirs = config->getTopdirs(true);
+    for (const auto& sub : mondirs) {
+        bool found{false};
+        for (const auto& top : o_topdirs) {
+            if (path_isdesc(top, sub)) {
+                found = true;
+                break;
             }
         }
+        if (!found) {
+            allfound = false;
+            reason += "Real time monitoring directory entry " + sub +
+                " is not inside any of the indexed directory trees.\n";
+        }
     }
-
     bool onegood{false};
     for (auto& dir : o_topdirs) {
         dir = path_tildexpand(dir);
         if (!dir.size() || !path_isabsolute(dir)) {
             if (dir[0] == '~') {
-                cerr << "Tilde expansion failed: " << dir << '\n';
-                LOGERR("recollindex: tilde expansion failed: " << dir << "\n");
+                reason += "Tilde expansion failed: " + dir + '\n';
             } else {
-                cerr << "Not an absolute path: " << dir << '\n';
-                LOGERR("recollindex: not an absolute path: " << dir << "\n");
+                reason += "Not an absolute path: " + dir + '\n';
             }
             return false;
         }
         if (!path_exists(dir)) {
             nonexist.push_back(dir);
+            reason += "'topdirs' (start directories) entry " + dir + " does not exist.\n";
         } else {
             onegood = true;
         }
@@ -378,13 +376,13 @@ static bool checktopdirs(RclConfig *config, vector<string>& nonexist)
     topdirs_state(o_topdirs_emptiness);
 
     // We'd like to check skippedPaths too, but these are wildcard
-    // exprs, so reasonably can't
-
-    return onegood;
+    // exprs, so reasonably can't.
+    if (!reason.empty()) {
+        reason = std::string("Errors while checking 'topdirs' (start directories):\n") + reason;
+    }
+    return allfound && onegood;
 }
 
-
-string thisprog;
 
 static const char usage [] =
 "\n"
@@ -433,6 +431,7 @@ static const char usage [] =
 "    Build stem database for additional language <lang>\n"
 "recollindex -E\n"
 "    Check configuration file for topdirs and other paths existence\n"
+"recollindex --webcache-freeable : show how much space could be freed by compacting the Web cache\n"
 "recollindex --webcache-compact : recover wasted space from the Web cache\n"
 "recollindex --webcache-burst <targetdir> : extract entries from the Web cache to the target\n"
 "recollindex --notindexed [filepath [filepath ...]] : check if the file arguments are indexed\n"
@@ -539,33 +538,7 @@ static void flushIdxReasons()
     }
 }
 
-// With more recent versions of mingw, we could use -municode to
-// enable wmain.  Another workaround is to use main, then call
-// GetCommandLineW and CommandLineToArgvW, to then call wmain(). If
-// ever we need to build with mingw again.
-#if defined(_WIN32) && defined(_MSC_VER)
-#define USE_WMAIN 1
-#endif
 
-#if USE_WMAIN
-#define WARGTOSTRING(w) wchartoutf8(w)
-static vector<const char*> argstovector(int argc, wchar_t **argv, vector<string>& storage)
-#else
-#define WARGTOSTRING(w) (w)
-static vector<const char*> argstovector(int argc, char **argv, vector<string>& storage)
-#endif
-{
-    vector<const char *> args(argc+1);
-    storage.resize(argc);
-    for (int i = 0; i < argc; i++) {
-        storage[i] = WARGTOSTRING(argv[i]);
-        args[i] = storage[i].c_str();
-    }
-    args[argc] = nullptr;
-    pathut_setargv0(storage[0].c_str());
-    thisprog = path_absolute(storage[0]);
-    return args;
-}
 
 
 // Working directory before we change: it's simpler to change early
@@ -597,6 +570,7 @@ int main(int argc, char *argv[])
     int sleepsecs{60};
     string a_config;
     int ret;
+    bool webcache_freeable{false};
     bool webcache_compact{false};
     bool webcache_burst{false};
     bool diags_notindexed{false};
@@ -643,6 +617,7 @@ int main(int argc, char *argv[])
         case 'Z': op_flags |= OPT_Z; break;
         case 'z': op_flags |= OPT_z; break;
 
+        case OPTVAL_WEBCACHE_FREEABLE: webcache_freeable = true; break;
         case OPTVAL_WEBCACHE_COMPACT: webcache_compact = true; break;
         case OPTVAL_WEBCACHE_BURST: burstdir = optarg; webcache_burst = true;break;
         case OPTVAL_DIAGS_NOTINDEXED: diags_notindexed = true;break;
@@ -697,10 +672,19 @@ int main(int argc, char *argv[])
     }
 
     // Auxiliary, non-index-related things. Avoids having a separate binary.
-    if (webcache_compact || webcache_burst || diags_notindexed) {
+    if (webcache_compact || webcache_burst || diags_notindexed || webcache_freeable) {
         std::string ccdir = config->getWebcacheDir();
         std::string reason;
-        if (webcache_compact) {
+        if (webcache_freeable) {
+            std::string reason;
+            int64_t freed = CirCache::freedspace(ccdir, &reason);
+            if (freed < 0) {
+                std::cerr << "freedspace failed: " << reason << "\n";
+                exit(1);
+            }
+            std::cout << "Space which compacting would recover: " << freed << " bytes (" <<
+                displayableBytes(freed) << ")\n";
+        } else if (webcache_compact) {
             if (!CirCache::compact(ccdir, &reason)) {
                 std::cerr << "Web cache compact failed: " << reason << "\n";
                 exit(1);
@@ -725,9 +709,9 @@ int main(int argc, char *argv[])
 
     o_reexec->atexit(cleanup);
     vector<string> nonexist;
-    if (!checktopdirs(config, nonexist)) {
-        std::cerr << "topdirs not set or only contains invalid paths.\n";
-        addIdxReason("init", "topdirs not set or only contains invalid paths.");
+    if (!checktopdirs(config, nonexist, reason)) {
+        std::cerr << reason << '\n';
+        addIdxReason("init", reason);
         flushIdxReasons();
         exit(1);
     }
@@ -852,7 +836,7 @@ int main(int argc, char *argv[])
         flushIdxReasons();
         exit(status ? 0 : 1);
     } else if (op_flags & (OPT_i|OPT_e)) {
-        list<string> filenames;
+        vector<string> filenames;
         if (aremain == 0) {
             // Read from stdin
             char line[1024];

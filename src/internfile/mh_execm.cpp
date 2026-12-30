@@ -62,7 +62,10 @@ bool MimeHandlerExecMultiple::startCmd()
     m_adv.setmaxsecs(m_filtermaxseconds);
     m_cmd.setAdvise(&m_adv);
     std::string errfile;
-    m_config->getConfParam("helperlogfilename", errfile);
+    if (!m_config->getConfParam("handlerlogfilename", errfile)) {
+        // back compat
+        m_config->getConfParam("helperlogfilename", errfile);
+    }
     if (!errfile.empty()) {
         m_cmd.setStderr(errfile);
     }
@@ -153,10 +156,22 @@ bool MimeHandlerExecMultiple::readDataElement(string& name, string &data)
 
     // Read element data
     datap->erase();
-    if (len > 0 && m_cmd.receive(*datap, len) != len) {
-        LOGERR("MHExecMultiple: expected " << len << " data bytes, got " << datap->length() << "\n");
+    try {
+        if (len > 0 && m_cmd.receive(*datap, len) != len) {
+            LOGERR("MHExecMultiple: expected " << len << " data bytes, got " << datap->size()<<"\n");
+            return false;
+        }
+    } catch (HandlerTimeout) {
+        LOGERR("MimeHandlerExecMultiple: handler timeout\n" );
+        return false;
+    } catch (HandlerMaxSize) {
+        LOGERR("MimeHandlerExecMultiple: membermaxkbs " << m_maxkbs << " KB exceeded\n" );
+        return false;
+    } catch (CancelExcept) {
+        LOGERR("MimeHandlerExecMultiple: cancelled\n" );
         return false;
     }
+
     LOGDEB1("MHExecMe:rdDtElt got: name [" << name << "] len " << len <<
             "value [" << (datap->size() > 100 ? (datap->substr(0, 100) + " ...") : *datap) << "\n");
     return true;

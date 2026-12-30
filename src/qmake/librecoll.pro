@@ -27,7 +27,9 @@ SOURCES += \
 ../common/cnsplitter.cpp \
 ../common/firstmatchline.cpp \
 ../common/firstmatchline.h \
+../common/inituserconfig.cpp \
 ../common/kosplitter.cpp \
+../common/jasplitter.cpp \
 ../common/cstr.cpp \
 ../common/plaintorich.cpp \
 ../common/rclconfig.cpp \
@@ -87,6 +89,7 @@ SOURCES += \
 ../rcldb/searchdatatox.cpp \
 ../rcldb/searchdataxml.cpp \
 ../rcldb/stemdb.cpp \
+../rcldb/stemmap.cpp \
 ../rcldb/stoplist.cpp \
 ../rcldb/synfamily.cpp \
 ../unac/unac.cpp \
@@ -100,6 +103,7 @@ SOURCES += \
 ../utils/cmdtalk.cpp \
 ../utils/conftree.cpp \
 ../utils/copyfile.cpp \
+../utils/copytree.cpp \
 ../utils/cpuconf.cpp \
 ../utils/ecrontab.cpp \
 ../utils/fileudi.cpp \
@@ -146,6 +150,7 @@ windows {
     RECOLLDEPS = ../../../recolldeps
     CONFIG += staticlib
     DEFINES += USING_STATIC_LIBICONV
+    DEFINES += _CRT_NONSTDC_NO_WARNINGS
 
     INCLUDEPATH += ../windows \
       $$RECOLLDEPS/msvc/xapian-core/include \
@@ -178,7 +183,7 @@ mac {
     RECOLLDEPS = ../../../
     QMAKE_CXXFLAGS += -pthread -Wno-unused-parameter
     INCLUDEPATH += \
-      $$RECOLLDEPS/xapian-core-1.4.24/include \
+      $$RECOLLDEPS/xapian-core-2.1.0/include \
       $$RECOLLDEPS/libmagic/src
     SOURCES += \
       ../internfile/finderxattr.cpp

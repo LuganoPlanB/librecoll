@@ -21,9 +21,9 @@ windows {
 
   contains(QMAKE_CC, cl){
     # Visual Studio
-    #QCBUILDLOC = Desktop_Qt_6_7_3_MSVC2019_64bit
-    QCBUILDLOC = Desktop_Qt_6_8_2_MSVC2022_64bit
+    QCBUILDLOC = Desktop_Qt_6_8_3_MSVC2022_64bit
     RECOLLDEPS = $$PWD/../../../recolldeps/msvc
+    DEFINES += _CRT_NONSTDC_NO_WARNINGS
     SOURCES += ../windows/getopt.cc
     PRE_TARGETDEPS = \
       $$PWD/../qmake/build/librecoll/$$QCBUILDLOC-Release/release/recoll.lib
@@ -32,11 +32,11 @@ windows {
       $$RECOLLDEPS/libxml2/libxml2-2.9.4+dfsg1/win32/bin.msvc/libxml2.lib \
       $$RECOLLDEPS/libxslt/libxslt-1.1.29/win32/bin.msvc/libxslt.lib \
       $$PWD/build/libxapian/$$QCBUILDLOC-Release/release/libxapian.lib \
-      $$RECOLLDEPS/wlibiconv/build/$$QCBUILDLOC-Release/release/iconv.lib \
+      $$RECOLLDEPS/wlibiconv/build/libiconv/$$QCBUILDLOC-Release/release/iconv.lib \
       $$RECOLLDEPS/libmagic/src/lib/libmagic.lib \
       $$RECOLLDEPS/regex/libregex.lib \
       $$RECOLLDEPS/zlib-1.2.11/zdll.lib \
-      -lrpcrt4 -lws2_32 -luser32 -lshell32 -lshlwapi -lpsapi -lkernel32
+      -lPathcch -lrpcrt4 -lws2_32 -luser32 -lshell32 -lshlwapi -lpsapi -lkernel32
   }
 
   INCLUDEPATH += ../windows
@@ -56,7 +56,7 @@ unix:!mac {
 }
 
 mac {
-  QCBUILDLOC=Qt_6_7_3_for_macOS
+  QCBUILDLOC=Qt_6_9_3_for_macOS
   RECOLLDEPS = $$PWD/../../..
   QMAKE_APPLE_DEVICE_ARCHS = x86_64 arm64
   QMAKE_CXXFLAGS += -std=c++11 -pthread -Wno-unused-parameter

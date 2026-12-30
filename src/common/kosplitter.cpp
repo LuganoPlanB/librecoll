@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 J.F.Dockes
+/* Copyright (C) 2020-2026 J.F.Dockes
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
  *   the Free Software Foundation; either version 2 of the License, or
@@ -29,6 +29,7 @@
 #include <iostream>
 #include <string>
 #include <cstring>
+#include <cstdint>
 #include <unordered_set>
 #include <mutex>
 #include <algorithm>
@@ -42,6 +43,7 @@
 #include "cmdtalk.h"
 
 using namespace std;
+using StrSz = std::string::size_type;
 
 // Separator char used in words and tags lists.
 static const string sepchars("\t");
@@ -112,12 +114,23 @@ static bool initCmd()
 
 #define LOGKO LOGDEB1
 
-#define STRSZT std::string::size_type
-
 #define ISASCIIPUNCTORCTL(c) (c <= 0x7f && \
                               !((c >= 'A' && c <= 'Z') ||             \
                                 (c >= 'a' && c <= 'z') ||             \
                                 (c >= '0' && c <= '9')))
+
+static bool checkedAbsPos(const Utf8Iter& it, StrSz orgbytepos, StrSz bytepos,
+                          StrSz pagefix, StrSz length, StrSz& abspos)
+{
+    const StrSz inputsize = it.buffer().size();
+    if (bytepos < pagefix || orgbytepos > inputsize)
+        return false;
+    const StrSz relativepos = bytepos - pagefix;
+    if (relativepos > inputsize - orgbytepos)
+        return false;
+    abspos = orgbytepos + relativepos;
+    return length <= inputsize - abspos;
+}
 
 bool KOSplitter::text_to_words(Utf8Iter& it, unsigned int *cp, int& wordpos)
 {
@@ -149,10 +162,10 @@ bool KOSplitter::text_to_words(Utf8Iter& it, unsigned int *cp, int& wordpos)
     // While doing this, we compute spans (space-less chunks), which
     // we will index in addition to the parts.
     // We also strip some useless chars, and prepare page number computations.
-    STRSZT orgbytepos = it.getBpos();
+    StrSz orgbytepos = it.getBpos();
     bool wasspace{true};
-    STRSZT spanstart{0};
-    std::vector<std::pair<STRSZT, STRSZT>> spans;
+    StrSz spanstart{0};
+    std::vector<std::pair<StrSz, StrSz>> spans;
     for (; !it.eof() && !it.error(); it++) {
         c = *it;
         if (!TextSplit::isHANGUL(c) && !ISASCIIPUNCTORCTL(c)) {
@@ -239,12 +252,12 @@ bool KOSplitter::text_to_words(Utf8Iter& it, unsigned int *cp, int& wordpos)
     
     // bytepos is the position in the local fragment, not in the whole
     // text which is orgbytepos + bytepos
-    STRSZT bytepos{0};
+    StrSz bytepos{0};
     // Adjustment for our page markers
-    STRSZT pagefix{0};
+    StrSz pagefix{0};
     // Current span
     string span;
-    for (unsigned int i = 0; i < words.size(); i++) {
+    for (StrSz i = 0; i < words.size(); i++) {
         // The POS tagger strips characters from the input (e.g. multiple
         // spaces, sometimes new lines, possibly other stuff). This
         // means that we can't easily reconstruct the byte position
@@ -263,40 +276,47 @@ bool KOSplitter::text_to_words(Utf8Iter& it, unsigned int *cp, int& wordpos)
             continue;
         }
         // Find the actual start position of the word in the section.
-        STRSZT newpos = inputdata.find(word, bytepos);
+        StrSz newpos = inputdata.find(word, bytepos);
         if (newpos != string::npos) {
             bytepos = newpos;
         } else {
             LOGINF("textsplitko: word [" << word << "] not found in text\n");
         }
-        STRSZT abspos = orgbytepos + bytepos - pagefix;
+        StrSz abspos{0};
+        if (!checkedAbsPos(it, orgbytepos, bytepos, pagefix, word.size(), abspos)) {
+            LOGERR("KOSplitter: invalid byte range for word [" << word << "]\n");
+            return false;
+        }
 
         // See if we are at a span start position, emit a span if we are.
-        auto it = std::find_if(spans.begin(), spans.end(),
-                               [bytepos] (const std::pair<STRSZT, STRSZT>& e){
-                                   return e.first == bytepos;
-                               });
-        if (it != spans.end()) {
-            span = inputdata.substr(it->first, it->second-it->first);
-            LOGKO("KO: SPAN: [" << span << "] pos " << wordpos <<
-                   " bytepos " << bytepos << "\n");
+        auto spanit = std::find_if(spans.begin(), spans.end(),
+                                   [bytepos] (const std::pair<StrSz, StrSz>& e){
+                                       return e.first == bytepos;
+                                   });
+        if (spanit != spans.end()) {
+            span = inputdata.substr(spanit->first, spanit->second-spanit->first);
+            StrSz spanabspos{0};
+            if (!checkedAbsPos(it, orgbytepos, bytepos, pagefix, span.size(), spanabspos)) {
+                LOGERR("KOSplitter: invalid byte range for span [" << span << "]\n");
+                return false;
+            }
+            LOGKO("KO: SPAN: [" << span << "] pos " << wordpos << " bytepos " << bytepos << "\n");
             // Xapian max term length is 245 bytes. textsplit default
             // max word is 40 bytes. Let's take into account the
             // longer utf-8 Korean chars (usually 3 bytes).
-            if (int(span.size()) > 3 * m_sink.maxwordlength()) {
+            if (span.size() > 3 * m_sink.maxwordlength()) {
                 LOGINF("kosplitter: dropping span too long: " << span);
-            } else if (!m_sink.takeword(span, wordpos, abspos, abspos + span.size())) {
+            } else if (!m_sink.takeword(span, wordpos, spanabspos, spanabspos + span.size())) {
                 return false;
             }
         }
 
         // Possibly emit a part of span word.
-        LOGKO("KO: WORD: [" << word << "] pos " << wordpos <<
-                " bytepos " << bytepos << "\n");
+        LOGKO("KO: WORD: [" << word << "] pos " << wordpos << " bytepos " << bytepos << "\n");
         // Emit words only if not in onlyspans mode, and different
         // from span. Else, just increase the position
         if (!(flags & TextSplit::TXTS_ONLYSPANS) &&
-            (it == spans.end() || word != span)) {
+            (spanit == spans.end() || word != span)) {
             if (!m_sink.takeword(word, wordpos, abspos, abspos + word.size())) {
                 return false;
             }

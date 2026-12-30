@@ -1,4 +1,4 @@
-/* Copyright (C) 2023 J.F.Dockes
+/* Copyright (C) 2023-2026 J.F.Dockes
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
  *   the Free Software Foundation; either version 2 of the License, or
@@ -26,6 +26,9 @@
 #include <string>
 #include <mutex>
 #include <algorithm>
+#include <charconv>
+#include <cstring>
+#include <system_error>
 
 #include "textsplit.h"
 //#define LOGGER_LOCAL_LOGINC 3
@@ -43,15 +46,20 @@ static const string sepchars("\t");
 
 #define LOGCN LOGDEB1
 
-using StrSz = std::string::size_type;
-
 struct WordAndPos {
-    WordAndPos(const std::string& w, int s, int e)
+    WordAndPos(const std::string& w, size_t s, size_t e)
         : word(w), startpos(s), endpos(e) {}
     std::string word;
     size_t startpos;
     size_t endpos;
 };
+
+static bool parsePosition(const char* s, size_t& value)
+{
+    const char* end = s + strlen(s);
+    auto result = std::from_chars(s, end, value);
+    return result.ec == std::errc() && result.ptr == end;
+}
 
 // Characters which will trigger a return to the caller: don't do it for ascii punctuation or
 // control chars: only do it for ASCII alphanum or non chinese unicode. 160 is nbsp.
@@ -217,7 +225,7 @@ bool CNSplitter::text_to_words(Utf8Iter& it, unsigned int *cp, int& wordpos)
         LOGERR("No values found in output from Python splitter for Chinese.\n");
         return false;
     }        
-    char *data = const_cast<char *>(resit->second.c_str());
+    char *data = resit->second.data();
     vector<WordAndPos> words;
     char *saveptr{nullptr};
     for (;;) {
@@ -234,15 +242,22 @@ bool CNSplitter::text_to_words(Utf8Iter& it, unsigned int *cp, int& wordpos)
         if (nullptr == e) {
             break;
         }
+        size_t startpos{0}, endpos{0};
+        if (!parsePosition(s, startpos) || !parsePosition(e, endpos) ||
+            startpos >= endpos || endpos >= chartobyte.size()) {
+            LOGERR("CNSplitter: invalid word offsets " << s << ":" << e <<
+                   " for " << chartobyte.size() << " character positions\n");
+            return false;
+        }
         std::string word(w);
         trimstring(word);
         if (word.empty())
             continue;
-        if (int(word.size()) > m_sink.maxwordlength()) {
+        if (word.size() > m_sink.maxwordlength()) {
             LOGDEB1("CNSplitter: discarding long word [" << word << "]\n");
             continue;
         }
-        words.emplace_back(w, atoi(s), atoi(e));
+        words.emplace_back(w, startpos, endpos);
     }
     // The splitter sends words and spans. Jieba emits spans after the words they cover, but we
     // prefer spans first

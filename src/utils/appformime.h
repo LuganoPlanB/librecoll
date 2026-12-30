@@ -1,4 +1,4 @@
-/* Copyright (C) 2014 J.F.Dockes
+/* Copyright (C) 2014-2026 J.F.Dockes
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
  *   the Free Software Foundation; either version 2 of the License, or
@@ -20,16 +20,24 @@
 #include <string>
 #include <map>
 #include <vector>
+#include <memory>
+
+class RclConfig;
 
 /**
- * Rather strangely, I could not find a reasonably simple piece of
+ * Linux: Rather strangely, I could not find a reasonably simple piece of
  * code which would parse /usr/share/applications to return a list of
  * apps for a given mime type. So here goes. Note that the implementation
  * is very primitive for now (no use of cache file, no updating once built).
  * Also, this is not thread-safe, but could be made so quite easily.
+ *
+ * Windows: on Windows, this uses SHAssocEnumHandlers() for the system-wide apps, and as on Linux
+ * for local scripts.
  */
 class DesktopDb {
 public:
+
+    // Storage for an application name and command.
     class AppDef {
     public:
         AppDef(const std::string& nm, const std::string& cmd)
@@ -42,11 +50,12 @@ public:
         std::string command;
     };
 
-    /** Build/Get the db for the standard fdo directory */
-    static DesktopDb* getDb();
+    /** Build/Get the singleton db for the default app store. We make a copy of the config. */
+    static DesktopDb* getDb(const RclConfig *config);
 
-    /** Constructor for a db based on a non-standard location */
-    DesktopDb(const std::string& dir);
+    /** Constructor for a db based on a non-standard location (the user-defined scripts). 
+     * We make a copy of the config. */
+    DesktopDb(const RclConfig *config, const std::string& dir);
 
     DesktopDb(const DesktopDb &) = delete;
     DesktopDb& operator=(const DesktopDb &) = delete;
@@ -59,21 +68,22 @@ public:
      * @param mime MIME type we want the apps for
      * @param[output] apps appropriate applications 
      * @param[output] reason if we fail, an explanation ?
-     * @return true for no error (apps may still be empty). false if a serious
-     *   problem was detected.
+     * @return true for no error (apps may still be empty). false for a real error.
      */
     bool appForMime(const std::string& mime, std::vector<AppDef> *apps, 
                     std::string *reason = nullptr);
 
     /**
-     * Get all applications defs:
+     * Get all applications defs. Only used for a scripts directory. This is not enforced, but 
+     * else the result will be empty on Windows and hold all the applications on Linux.
      * @param[output] apps applications 
      * @return true 
      */
     bool allApps(std::vector<AppDef> *apps);
 
-    /** 
-     * Get app with given name 
+    /** Get the application entry for the given name.
+     * This is used when procesing a click on a "run script" link. For
+     * a menu selection, we have the command in the action data.
      */
     bool appByName(const std::string& nm, AppDef& app);
 
@@ -81,12 +91,13 @@ public:
 
 private:
     /** This is used by getDb() and builds a db for the standard location */
-    DesktopDb();
+    DesktopDb(const RclConfig *config);
     void build(const std::string& dir);
 
     AppMap m_appMap;
+    std::unique_ptr<RclConfig> m_config;
     std::string m_reason;
-    bool m_ok;
+    bool m_ok{false};
 };
 
 

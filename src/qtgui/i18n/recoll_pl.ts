@@ -434,7 +434,7 @@
     </message>
     <message>
         <source>Start folders</source>
-        <translation>Indeksowane katalogi</translation>
+        <translation type="vanished">Indeksowane katalogi</translation>
     </message>
     <message>
         <source>The list of folders/directories to be indexed. Sub-folders will be recursively processed. Default: your home.</source>
@@ -470,7 +470,7 @@
     </message>
     <message>
         <source>The list of folders/directories to be indexed, recursively with their sub-folders.&lt;br&gt;The &apos;~&apos; character expands to your home directory, which is the default initial value.</source>
-        <translation>Lista folderów/katalogów do zindeksowania, rekurencyjnie wraz z ich podfolderami.&lt;br&gt;Znak &apos;~&apos; rozwija się do katalogu domowego, który jest domyślną wartością początkową.</translation>
+        <translation type="vanished">Lista folderów/katalogów do zindeksowania, rekurencyjnie wraz z ich podfolderami.&lt;br&gt;Znak &apos;~&apos; rozwija się do katalogu domowego, który jest domyślną wartością początkową.</translation>
     </message>
     <message>
         <source> (by default, aspell suggests mispellings when a query has no results).</source>
@@ -549,7 +549,11 @@ Pomocne przy szukaniu w wielkich plikach (np.: dzienniki systemowe).</translatio
     <name>ConfigSwitchDLG</name>
     <message>
         <source>Switch to other configuration</source>
-        <translation>Przełącz na inną konfigurację.</translation>
+        <translation type="vanished">Przełącz na inną konfigurację.</translation>
+    </message>
+    <message>
+        <source>Dialog</source>
+        <translation type="unfinished">Okno dialogowe</translation>
     </message>
 </context>
 <context>
@@ -766,6 +770,13 @@ p, li { white-space: pre-wrap; }
     </message>
 </context>
 <context>
+    <name>HtmlDialog</name>
+    <message>
+        <source>Dialog</source>
+        <translation type="unfinished">Okno dialogowe</translation>
+    </message>
+</context>
+<context>
     <name>IdxSchedW</name>
     <message>
         <source>Index scheduling setup</source>
@@ -899,6 +910,66 @@ Kliknij Anuluj, jeśli chcesz edytować plik konfiguracyjny przed rozpoczęciem 
     <message>
         <source>Save</source>
         <translation>Zapisz</translation>
+    </message>
+</context>
+<context>
+    <name>PortabCreatW</name>
+    <message>
+        <source>Index scheduling setup</source>
+        <translation type="unfinished">Konfiguracja harmonogramu indeksowania</translation>
+    </message>
+    <message>
+        <source>Create portable installation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose exactly one directory</source>
+        <translation type="obsolete">Wybierz dokładnie jeden katalog</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="obsolete">Anuluj</translation>
+    </message>
+    <message>
+        <source>
+&lt;!DOCTYPE HTML PUBLIC &quot;-//W3C//DTD HTML 4.0//EN&quot; &quot;http://www.w3.org/TR/REC-html40/strict.dtd&quot;&gt;
+&lt;html&gt;&lt;head&gt;
+&lt;meta name=&quot;qrichtext&quot; content=&quot;1&quot; /&gt;
+&lt;style type=&quot;text/css&quot;&gt;
+  p, li { white-space: pre-wrap; }
+  p { margin-top:0px; margin-bottom:0px;margin-left:0px; margin-right:0px;
+    -qt-block-indent:0; text-indent:0px;}
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body style=&quot;font-family:&apos;Sans Serif&apos;; font-size:10pt; font-weight:400; font-style:normal;&quot;&gt;
+&lt;p&gt;This tool creates a portable Recoll configuration on a movable volume (e.g. thumbdrive). 
+It will copy the %1 to the volume and create an initial configuration there. 
+The directory names for the %2 (&lt;em&gt;%3&lt;/em&gt;) and configuration (&lt;em&gt;recoll-config&lt;/em&gt;) are 
+used to detect a portable installation and should not be changed.
+&lt;/p&gt;
+&lt;/body&gt;&lt;/html&gt;
+                                      </source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+This will let you chose the location, and initialize it. 
+You will then need to start a new Recoll instance from the installation on the volume to run 
+indexing and queries there.
+                                      </source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>full Recoll installation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>AppImage executable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>executable location</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -1195,7 +1266,7 @@ Indeksując, idź za dowiązaniami symbolicznymi. Domyślnia wartość to NIE, k
     <message>
         <source>These are file name endings for files which will be indexed by name only 
 (no MIME type identification attempt, no decompression, no content indexing).</source>
-        <translation>Są to rozszerzenia nazw plików, które wykluczają indeksowanie na podstawie nazwy typu MIME, bez dekompresji, bez indeksowania zawartości.</translation>
+        <translation type="vanished">Są to rozszerzenia nazw plików, które wykluczają indeksowanie na podstawie nazwy typu MIME, bez dekompresji, bez indeksowania zawartości.</translation>
     </message>
     <message>
         <source>&lt;i&gt;The parameters that follow are set either at the top level, if nothing or an empty line is selected in the listbox above, or for the selected subdirectory. You can add or remove directories by clicking the +/- buttons.</source>
@@ -1204,6 +1275,19 @@ Indeksując, idź za dowiązaniami symbolicznymi. Domyślnia wartość to NIE, k
     <message>
         <source>These are patterns for file or directory names which should not be indexed.</source>
         <translation>To są wzorce nazw plików lub katalogów, które nie będą indeksowane.</translation>
+    </message>
+    <message>
+        <source>noContentSuffixes configuration variable: these are file name endings for files which will be indexed by name only 
+(no MIME type identification attempt, no decompression, no content indexing).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Start folders</source>
+        <translation type="unfinished">Indeksowane katalogi</translation>
+    </message>
+    <message>
+        <source>The list of folders/directories to be indexed, recursively with their sub-folders.&lt;br&gt;%USERPROFILE% or the &apos;~&apos; character expand to your user profile, which is the default The &apos;~&apos; character expands to your home directory, which is the default initial value.</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -1290,15 +1374,31 @@ Indeksując, idź za dowiązaniami symbolicznymi. Domyślnia wartość to NIE, k
     </message>
     <message>
         <source>Copy Text</source>
-        <translation>Skopiuj tekst</translation>
+        <translation type="vanished">Skopiuj tekst</translation>
     </message>
     <message>
         <source>Copy &amp;File Path</source>
-        <translation>Skopiuj &amp;Ścieżkę Pliku</translation>
+        <translation type="vanished">Skopiuj &amp;Ścieżkę Pliku</translation>
     </message>
     <message>
         <source>Copy File Name</source>
-        <translation>Skopiuj nazwę pliku</translation>
+        <translation type="vanished">Skopiuj nazwę pliku</translation>
+    </message>
+    <message>
+        <source>Copy File &amp;Path</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy File &amp;Name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy &amp;Text</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Copy to File</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -2096,6 +2196,10 @@ Do you want to start the preferences dialog ?</source>
         <source> with additional message: </source>
         <translation> z dodatkowym komunikatem:</translation>
     </message>
+    <message>
+        <source>Semantic</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>RclMainBase</name>
@@ -2473,7 +2577,7 @@ Do you want to start the preferences dialog ?</source>
     </message>
     <message>
         <source>&amp;Online manual (Recoll Web site; HTML)</source>
-        <translation>Podręcznik online (na stronie Recoll; HTML)</translation>
+        <translation type="vanished">Podręcznik online (na stronie Recoll; HTML)</translation>
     </message>
     <message>
         <source>Path translations</source>
@@ -2481,6 +2585,34 @@ Do you want to start the preferences dialog ?</source>
     </message>
     <message>
         <source>    With failed files retrying</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Filter file sizes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Minimum size (leave at 0 to disable)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Maximum size (leave at 0 to disable)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check Recoll Web site for current Windows version</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Online manual (Recoll Web site)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Query Language cheat sheet</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Create portable installation</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -2572,6 +2704,14 @@ Do you want to start the preferences dialog ?</source>
     <message>
         <source>Can&apos;t sort by inverse relevance</source>
         <translation>Nie można sortować według odwrotnej istotności</translation>
+    </message>
+    <message>
+        <source>Saving to CSV</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished">Anuluj</translation>
     </message>
 </context>
 <context>
@@ -3210,6 +3350,10 @@ Użyj &lt;b&gt;Pokaż link Zapytania&lt;/b&gt; w razie wątpliwości co do wynik
     </message>
     <message>
         <source> differ from current preferences (kept)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Semantic</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -4299,7 +4443,7 @@ To powinno dać pierwszeństwo wynikom, dokładnie tak jak zostały wpisane.</tr
     </message>
     <message>
         <source>Recoll - Index Settings: </source>
-        <translation>Recoll - Konfiguracja indeksu: </translation>
+        <translation type="vanished">Recoll - Konfiguracja indeksu: </translation>
     </message>
 </context>
 <context>
@@ -4651,7 +4795,7 @@ Pomocne przy szukaniu w wielkich plikach (np.: dzienniki systemowe).</translatio
     </message>
     <message>
         <source>Start with advanced search dialog open.</source>
-        <translation>Pokaż okno szukania zaawansowanego przy starcie aplikacji</translation>
+        <translation type="vanished">Pokaż okno szukania zaawansowanego przy starcie aplikacji</translation>
     </message>
     <message>
         <source>Start with sort dialog open.</source>
@@ -4897,7 +5041,7 @@ Domyślna wartość to 2 (%).</translation>
     </message>
     <message>
         <source>Document filter choice style:</source>
-        <translation>Styl filtra dokumentu:</translation>
+        <translation type="vanished">Styl filtra dokumentu:</translation>
     </message>
     <message>
         <source>Buttons Panel</source>
@@ -5085,11 +5229,11 @@ Domyślna wartość to 2 (%).</translation>
     </message>
     <message>
         <source>Simple search type</source>
-        <translation>Prosty typ wyszukiwania</translation>
+        <translation type="vanished">Prosty typ wyszukiwania</translation>
     </message>
     <message>
         <source>Clear/Search buttons</source>
-        <translation>Przyciski Wyczyść/Szukaj</translation>
+        <translation type="vanished">Przyciski Wyczyść/Szukaj</translation>
     </message>
     <message>
         <source>Disable the Ctrl+[0-9]/Shift+[a-z] shortcuts for jumping to table rows.</source>
@@ -5262,6 +5406,46 @@ Domyślna wartość to 2 (%).</translation>
     <message>
         <source>Use dark background when displaying HTML in dark mode.</source>
         <translation>Użyj ciemnego tła podczas wyświetlania HTML w trybie ciemnym.</translation>
+    </message>
+    <message>
+        <source>Things we open when starting up.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open at start:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Advanced Search dialog</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Query Fragments window</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Document category choice style:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Search type</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Clear/Search</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Do not show the File Size tool in the side filters section</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File Size side filter</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;em&gt;Also see the &quot;synthetic abstract&quot; parameters in the Search parameters tab</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 </TS>

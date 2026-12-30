@@ -48,7 +48,7 @@ bool CJKSplitter::text_to_words(Utf8Iter& it, unsigned int *cp, int& wordpos)
     
     // We use an offset buffer to remember the starts of the utf-8
     // characters which we still need to use.
-    assert(m_ngramlen < o_CJKMaxNgramLen);
+    assert(m_ngramlen <= o_CJKMaxNgramLen);
     std::string::size_type boffs[o_CJKMaxNgramLen+1];
     std::string mybuf;
     std::string::size_type myboffs[o_CJKMaxNgramLen+1];
@@ -140,7 +140,7 @@ bool CJKSplitter::text_to_words(Utf8Iter& it, unsigned int *cp, int& wordpos)
     // If onlyspans is set, there may be things to flush in the buffer
     // first
     if ((flags & TextSplit::TXTS_ONLYSPANS) && nchars > 0 && nchars != m_ngramlen)  {
-        int btend = int(it.getBpos()); // Current char is out
+        auto btend = it.getBpos(); // Current char is out
         // See comment before takeword above.
         auto word = mybuf.substr(myboffs[0], mybuf.size() - myboffs[0]);
         LOGDEB1("EMITTING [" << trimstring(word, "\r\n\f \t") << "] at pos " <<

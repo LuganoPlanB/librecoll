@@ -20,6 +20,10 @@
 #include <list>
 #include <memory>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include <QApplication>
 #ifdef QAPPLICATION_CLASS
 // QAPPLICATION_CLASS is defined by singleapplication.pri
@@ -60,6 +64,26 @@ using std::vector;
 extern RclConfig *theconfig;
 AdvSearchHist *g_advshistory;
 bool semantic_enabled{false};
+
+// Note: g_uilang is something like en_US or en. QTranslator.load() further down knows to find
+// recoll_fr.qm if recoll_fr_FR.qm does not exist. It will not try to load recoll_zh_CN
+// though, if g_uilang; is set to zh by one of the above, which is a problem because we
+// distribute zh_CN (in case we ever get zh_TW?).This is the only message file with a fully
+// qualified locale, so we special-case it (see further). rem: in the files distributed with
+// qt only zh_CN/TW and pt_BR exist.
+static std::string g_uilang;
+std::vector<std::string> uiLanguages()
+{
+    std::vector<std::string> out;
+    out.push_back(g_uilang);
+    auto us = g_uilang.find('_');
+    if (us != std::string::npos) {
+        out.push_back(g_uilang.substr(0, us));
+    } else if (g_uilang == "zh")
+        out.push_back("zh_CN");
+    out.push_back("");
+    return out;
+}
 
 std::mutex thetempfileslock;
 // Use a list not a vector so that contained objects have stable
@@ -178,10 +202,6 @@ static void recollCleanup()
 }
 
 #ifdef QAPPLICATION_CLASS
-#ifdef Q_OS_WINDOWS
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#endif
 
 void raiseWidget(QWidget* widget) {
 #ifdef Q_OS_WINDOWS
@@ -191,11 +211,10 @@ void raiseWidget(QWidget* widget) {
         ::ShowWindow(hwnd, SW_RESTORE);
     }
     ::SetForegroundWindow(hwnd);
-#else
+#endif
     widget->show();
     widget->raise();
     widget->activateWindow();
-#endif
 }
 #endif // QAPPLICATION_CLASS
 
@@ -281,13 +300,34 @@ int main(int argc, char **argv)
     pathut_setargv0(argv[0]);
     
     // if we are named recollq or option "-t" is present at all, we
-    // don't do the GUI thing and pass the whole to recollq for
-    // command line / pipe usage.
+    // don't do the GUI thing and pass the whole to recollq for command line / pipe usage.
+    // We would like to do the wmain.h thing, but if we declared wmain, we'd have to reconstruct
+    // a real char** argv because we pass it to qt. So just do what is needed for calling recollq.
+#ifdef _WIN32
+    int nargc;
+    wchar_t** argvW = CommandLineToArgvW(GetCommandLineW(), &nargc);
+    if (!argvW) {
+        std::cerr << "Failed to parse command line." << std::endl;
+        return 1;
+    }
+    std::vector<std::string> storage;
+    storage.resize(nargc);
+    std::vector<char *> nargv(nargc+1);
+    for (int i = 0; i < nargc; i++) {
+        storage[i] = wchartoutf8(argvW[i]);
+        nargv[i] = (char*)storage[i].c_str();
+    }
+    nargv[nargc] = nullptr;
+#else
+    char **nargv = argv;
+    int nargc = argc;
+#endif //_WIN32
+
     if (path_getsimple(argv[0]) == "recollq")
-        exit(recollq(&theconfig, argc, argv));
+        exit(recollq(&theconfig, nargc, &nargv[0]));
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-t")) {
-            exit(recollq(&theconfig, argc, argv));
+            exit(recollq(&theconfig, nargc, &nargv[0]));
         }
     }
 
@@ -407,18 +447,18 @@ int main(int argc, char **argv)
     //    fprintf(stderr, "recollinit done\n");
 
     // Interface language
-    QString slang;
     if (op_flags & OPT_L) {
-        slang = u8s2qs(a_lang);
+        g_uilang = a_lang;
     } else if (!prefs.uilanguage.isEmpty()) {
-        slang = prefs.uilanguage;
+        g_uilang = qs2u8s(prefs.uilanguage);
     } else {
-        slang = QLocale::system().name();
+        // Note: name() returns something like en_US.
+        g_uilang = qs2u8s(QLocale::system().name());
     }
 
     // Translations for Qt standard widgets
     QTranslator qt_trans(0);
-    if (qt_trans.load(QString("qt_%1").arg(slang), 
+    if (qt_trans.load(QString("qt_%1").arg(u8s2qs(g_uilang)),
 #if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
                       QLibraryInfo::path
 #else
@@ -431,15 +471,24 @@ int main(int argc, char **argv)
     // Translations for Recoll
     string translatdir = path_cat(theconfig->getDatadir(), "translations");
     QTranslator translator(0);
-    auto loaded = translator.load(QString("recoll_") + slang, translatdir.c_str());
+    bool loaded = false;
+    for (const auto& lang : uiLanguages()) {
+        // Note: we waste a test on recoll_.ts because the last elt in the vector is empty.
+        if ((loaded = translator.load(QString("recoll_") + u8s2qs(lang), translatdir.c_str())))
+            break;
+    }
     if (loaded)
         app.installTranslator(&translator);
 
     
-#ifdef ENABLE_SEMANTIC
+    // Prefs we get from rclconfig instead of the GUI prefs
     {
-        std::string unused;
-        if (theconfig->getConfParam("sem_venv", unused) && !unused.empty()) {
+        std::string value;
+        if (theconfig->getConfParam("preferStoredTextMimes", value)) {
+            stringToStrings(value, prefs.preferStoredTextMimes);
+        }
+#ifdef ENABLE_SEMANTIC
+        if (theconfig->getConfParam("sem_venv", value) && !value.empty()) {
             semantic_enabled = true;
         }
 #endif // SEMANTIC        

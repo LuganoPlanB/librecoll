@@ -169,15 +169,22 @@ unsupported MIME type.
 </para></listitem></varlistentry>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.USESYSTEMFILECOMMAND">
 <term><varname>usesystemfilecommand</varname></term>
-<listitem><para>Try to guess MIME type from data. The name is historical and kept for compatibility, old versions used to execute 'file'
-or 'xdg-mime' to determine a MIME type when not using the extension. Current Recoll versions
-use libmagic for this. (A compile-time configuration can still restore the old behaviour,
-disabling libmagic and using a command).
-This identification method can be more accurate in some cases than the suffix-based one, but it's
-slower and will cause the indexing of many bogus extension-less "text" files. In addition it will
-identify all zip-based formats (e.g. libreoffice) as application/zip, which is of course wrong, so
-it can only be a secondary step.
+<listitem><para>Try to guess MIME type from document data. The name is historical and kept for compatibility, old versions used to execute 'file' or
+'xdg-mime' to determine a MIME type when not using the extension. By default, current Recoll
+versions use libmagic for this. Compile-time and run-time configuration parameters can still
+restore the old behaviour, disabling libmagic and using a command.
+</para><para>
+The identification method based on data can be more accurate in some cases than the suffix-based
+one, but it's slower and will cause the indexing of many bogus extension-less "text" files. In
+addition it will identify all zip-based formats (e.g. libreoffice) as application/zip, which is of
+course wrong, so it can only be a secondary step.
+</para><para>
 Also see "systemfilecommand". 
+</para></listitem></varlistentry>
+<varlistentry id="RCL.CONFIG.RECOLLCONF.DISABLELIBMAGIC">
+<term><varname>disablelibmagic</varname></term>
+<listitem><para>Use command instead of libmagic. Only meaningful if libmagic is compiled in and usesystemfilecommand is set. Prefer running
+the command to using the lib.
 </para></listitem></varlistentry>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.SYSTEMFILECOMMAND">
 <term><varname>systemfilecommand</varname></term>
@@ -321,6 +328,12 @@ See https://www.recoll.org/pages/recoll-korean.html for instructions.
 <listitem><para>External tokenizer for Chinese. This allows using the language specific Jieba tokenizer for extracting
 meaningful terms from Chinese text, instead of the generic n-gram term generator.
 See https://www.recoll.org/pages/recoll-chinese.html for instructions.
+</para></listitem></varlistentry>
+<varlistentry id="RCL.CONFIG.RECOLLCONF.JAPANESETAGGER">
+<term><varname>japanesetagger</varname></term>
+<listitem><para>External tokenizer for Japanese. This allows using MeCab, a language specific processor, for extracting terms from Japanese
+text, instead of the generic n-gram term generator.
+See https://www.recoll.org/pages/recoll-japanese.html for instructions.
 </para></listitem></varlistentry>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.INDEXSTEMMINGLANGUAGES">
 <term><varname>indexstemminglanguages</varname></term>
@@ -547,7 +560,7 @@ counterproductive. If you find otherwise, please drop me a note.
 </para></listitem></varlistentry>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.FILTERMAXSECONDS">
 <term><varname>filtermaxseconds</varname></term>
-<listitem><para>Linux: maximum external filter execution time in seconds. Default 1200
+<listitem><para>Maximum external filter execution time in seconds. Default 1200
 (20mn). Set to 0 for no limit. This is mainly to avoid infinite loops in postscript files
 (loop.ps)
 </para></listitem></varlistentry>
@@ -592,13 +605,50 @@ Using multiple indexes and a final merge can significantly improve indexing perf
 the single-threaded Xapian index updates become a bottleneck. How useful this is depends
 on the type of input and CPU. See the manual for more details.
 </para></listitem></varlistentry>
+<varlistentry id="RCL.CONFIG.RECOLLCONF.MONAUXINTERVAL">
+<term><varname>monauxinterval</varname></term>
+<listitem><para>Auxiliary database update interval. The real time
+indexer only updates the auxiliary databases (stemdb, aspell)
+periodically, because it would be too costly to do it for every document
+change. The default period is one hour.
+</para></listitem></varlistentry>
+<varlistentry id="RCL.CONFIG.RECOLLCONF.MONIXINTERVAL">
+<term><varname>monixinterval</varname></term>
+<listitem><para>Minimum interval (seconds) between processings of the indexing
+queue. The real time indexer does not process each event
+when it comes in, but lets the queue accumulate, to diminish overhead and
+to aggregate multiple events affecting the same file. Default 30
+S.
+</para></listitem></varlistentry>
+<varlistentry id="RCL.CONFIG.RECOLLCONF.MONDELAYPATTERNS">
+<term><varname>mondelaypatterns</varname></term>
+<listitem><para>Timing parameters for the real time indexing. Definitions for files which get a longer delay before reindexing
+is allowed. This is for fast-changing files, that should only be
+reindexed once in a while. A list of wildcardPattern:seconds pairs. The
+patterns are matched with fnmatch(pattern, path, 0) You can quote entries
+containing white space with double quotes (quote the whole entry, not the
+pattern). The default is empty.
+Example: mondelaypatterns = *.log:20 "*with spaces.*:30"
+</para></listitem></varlistentry>
+<varlistentry id="RCL.CONFIG.RECOLLCONF.MONIONICECLASS">
+<term><varname>monioniceclass</varname></term>
+<listitem><para>ionice class for the indexing process. Despite the misleading name, and on platforms where this is
+supported, this affects all indexing processes,
+not only the real time/monitoring ones. The default value is 3 (use
+lowest "Idle" priority).
+</para></listitem></varlistentry>
+<varlistentry id="RCL.CONFIG.RECOLLCONF.MONIONICECLASSDATA">
+<term><varname>monioniceclassdata</varname></term>
+<listitem><para>ionice class level parameter if the class supports it. The default is empty, as the default "Idle" class has no
+levels.
+</para></listitem></varlistentry>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.SUSPENDONBATTERY">
 <term><varname>suspendonbattery</varname></term>
 <listitem><para>Suspend the real time indexing when the system runs on battery. The indexer will wait for a return on AC and reexec itself when it happens.
 </para></listitem></varlistentry>
 </variablelist></sect2>
-<sect2  id="RCL.CONFIG.RECOLLCONF.MISC">
-<title>Miscellaneous parameters </title><variablelist>
+<sect2  id="RCL.CONFIG.RECOLLCONF.LOG">
+<title>Log location and verbosity parameters </title><variablelist>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.LOGLEVEL">
 <term><varname>loglevel</varname></term>
 <listitem><para>Log file verbosity 1-6. A value of 2 will print
@@ -622,12 +672,17 @@ console. </para></listitem></varlistentry>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.IDXLOGTHEDATE">
 <term><varname>idxlogthedate</varname></term>
 <listitem><para>override logthedate for the indexer. </para></listitem></varlistentry>
-<varlistentry id="RCL.CONFIG.RECOLLCONF.HELPERLOGFILENAME">
-<term><varname>helperlogfilename</varname></term>
+<varlistentry id="RCL.CONFIG.RECOLLCONF.HANDLERLOGFILENAME">
+<term><varname>handlerlogfilename</varname></term>
 <listitem><para>Destination file for external helpers standard error output. The external program error output is left alone by default,
 e.g. going to the terminal when the recoll[index] program is executed
 from the command line. Use /dev/null or a file inside a non-existent
 directory to completely suppress the output.
+</para></listitem></varlistentry>
+<varlistentry id="RCL.CONFIG.RECOLLCONF.HANDLERLOGLEVEL">
+<term><varname>handlerloglevel</varname></term>
+<listitem><para>Handler log verbosity 1-5 from silent to verbose. This can't control the output of external programs of course, only the one from
+Recoll Python handler scripts.
 </para></listitem></varlistentry>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.DAEMLOGLEVEL">
 <term><varname>daemloglevel</varname></term>
@@ -649,6 +704,16 @@ directory to completely suppress the output.
 <varlistentry id="RCL.CONFIG.RECOLLCONF.PYLOGTHEDATE">
 <term><varname>pylogthedate</varname></term>
 <listitem><para>override logthedate for the Python extension. </para></listitem></varlistentry>
+</variablelist></sect2>
+<sect2  id="RCL.CONFIG.RECOLLCONF.MISC">
+<title>Miscellaneous parameters </title><variablelist>
+<varlistentry id="RCL.CONFIG.RECOLLCONF.PYVIRTUALENV">
+<term><varname>pyvirtualenv</varname></term>
+<listitem><para>Python virtualenv location (1.44.3, Linux). This will adjust the PATH and set a VIRTUAL_ENV variable in the Recoll processes
+environment, so that any executed Python script will be isolated them from the system Python
+installation. The Python version must be the same as the system's. This is described in more
+detail in an appendix of the manual.
+</para></listitem></varlistentry>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.IDXNOAUTOPURGE">
 <term><varname>idxnoautopurge</varname></term>
 <listitem><para>Do not purge data for deleted or inaccessible files This can be overridden by recollindex command line options and may be useful if some parts
@@ -759,46 +824,9 @@ values are the 2-letter language codes (e.g. "en", "fr"...)
 <term><varname>aspellKeepStderr</varname></term>
 <listitem><para>Set this to have a look at aspell dictionary creation errors. There are always many, so this is mostly for debugging.
 </para></listitem></varlistentry>
-<varlistentry id="RCL.CONFIG.RECOLLCONF.MONAUXINTERVAL">
-<term><varname>monauxinterval</varname></term>
-<listitem><para>Auxiliary database update interval. The real time
-indexer only updates the auxiliary databases (stemdb, aspell)
-periodically, because it would be too costly to do it for every document
-change. The default period is one hour.
-</para></listitem></varlistentry>
-<varlistentry id="RCL.CONFIG.RECOLLCONF.MONIXINTERVAL">
-<term><varname>monixinterval</varname></term>
-<listitem><para>Minimum interval (seconds) between processings of the indexing
-queue. The real time indexer does not process each event
-when it comes in, but lets the queue accumulate, to diminish overhead and
-to aggregate multiple events affecting the same file. Default 30
-S.
-</para></listitem></varlistentry>
-<varlistentry id="RCL.CONFIG.RECOLLCONF.MONDELAYPATTERNS">
-<term><varname>mondelaypatterns</varname></term>
-<listitem><para>Timing parameters for the real time indexing. Definitions for files which get a longer delay before reindexing
-is allowed. This is for fast-changing files, that should only be
-reindexed once in a while. A list of wildcardPattern:seconds pairs. The
-patterns are matched with fnmatch(pattern, path, 0) You can quote entries
-containing white space with double quotes (quote the whole entry, not the
-pattern). The default is empty.
-Example: mondelaypatterns = *.log:20 "*with spaces.*:30"
-</para></listitem></varlistentry>
-<varlistentry id="RCL.CONFIG.RECOLLCONF.MONIONICECLASS">
-<term><varname>monioniceclass</varname></term>
-<listitem><para>ionice class for the indexing process. Despite the misleading name, and on platforms where this is
-supported, this affects all indexing processes,
-not only the real time/monitoring ones. The default value is 3 (use
-lowest "Idle" priority).
-</para></listitem></varlistentry>
-<varlistentry id="RCL.CONFIG.RECOLLCONF.MONIONICECLASSDATA">
-<term><varname>monioniceclassdata</varname></term>
-<listitem><para>ionice class level parameter if the class supports it. The default is empty, as the default "Idle" class has no
-levels.
-</para></listitem></varlistentry>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.SOFFICECMD">
 <term><varname>sofficecmd</varname></term>
-<listitem><para>Path to the soffice command (e.g. from libreoffice) This is used for Apple pages documents and big openoffice spreadsheets.
+<listitem><para>Path to the soffice command (e.g. from libreoffice) This is used for Apple pages documents and big spreadsheets.
 Use double-quoting if there are spaces in the path (e.g. C:/Program Files/) *and* you want
 to add parameters to the default command (uncommon). If not set, recoll will try to find it in
 the PATH.
@@ -811,6 +839,12 @@ the PATH.
 <listitem><para>Store some GUI parameters locally to the index. GUI settings are normally stored in a global file, valid for all
 indexes. Setting this parameter will make some settings, such as the result
 table setup, specific to the index.
+</para></listitem></varlistentry>
+<varlistentry id="RCL.CONFIG.RECOLLCONF.PREFERSTOREDTEXTMIMES">
+<term><varname>preferStoredTextMimes</varname></term>
+<listitem><para>MIME types for which we prefer stored text to re-extraction at query time. When fetching document text at query time (e.g. for previewing), the default is to always
+run the normal text extraction process if the file is available. This defines a list of MIME
+wildcards for which we will just use stored text if available.
 </para></listitem></varlistentry>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.AUTODIACSENS">
 <term><varname>autodiacsens</varname></term>
@@ -997,7 +1031,7 @@ eng+fra. The value can be redefined in subtrees.
 <term><varname>tesseractcmd</varname></term>
 <listitem><para>Path for the tesseract command. Do not quote. This is mostly useful on Windows, or for specifying a non-default
 tesseract command. E.g. on Windows.
-tesseractcmd = C:/ProgramFiles/Tesseract-OCR/tesseract.exe
+tesseractcmd = C:/Program Files/Tesseract-OCR/tesseract.exe
 </para></listitem></varlistentry>
 <varlistentry id="RCL.CONFIG.RECOLLCONF.ABBYYLANG">
 <term><varname>abbyylang</varname></term>

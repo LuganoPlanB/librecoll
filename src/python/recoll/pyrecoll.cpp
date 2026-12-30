@@ -36,6 +36,7 @@
 #include "smallut.h"
 #include "idxstatus.h"
 #include "rcldoc.h"
+#include "internfile.h"
 
 #include "pyrecoll.h"
 
@@ -92,7 +93,7 @@ SearchData_init(recoll_SearchDataObject *self, PyObject *args, PyObject *kwargs)
         return -1;
     Rcl::SClType tp = Rcl::SCLT_AND;
 
-    if (stp && strcasecmp(stp, "or")) {
+    if (stp && !strcasecmp(stp, "or")) {
         tp = Rcl::SCLT_OR;
     }
     std::string stemlang;
@@ -1264,6 +1265,46 @@ static PyObject *Query_makedocabstract(recoll_QueryObject* self, PyObject *args,
     return PyUnicode_Decode(abstract.c_str(), abstract.size(), "UTF-8", "replace");
 }
 
+
+PyDoc_STRVAR(doc_Query_getFirstMatchPage,
+             "getfirstmatchpage(doc)\n"
+             "Return the first hit page number and term for query and doc\n"
+    );
+
+static PyObject *Query_getFirstMatchPage(recoll_QueryObject* self, PyObject *args, PyObject *kwargs)
+{
+    LOGDEB0("Query_getFirstMatchPage\n");
+    static const char *kwlist[] = {"doc", NULL};
+    recoll_DocObject *pydoc = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O!:Query_getFirstMatchPage", (char **)kwlist,
+                                     &recoll_DocType, &pydoc)) {
+        return 0;
+    }
+
+    if (nullptr == pydoc->doc) {
+        LOGERR("Query_getFirstMatchPage: doc not found\n");
+        PyErr_SetString(PyExc_AttributeError, "doc");
+        return 0;
+    }
+    if (nullptr == self->query) {
+        LOGERR("Query_getFirstMatchPage: query not found\n");
+        PyErr_SetString(PyExc_AttributeError, "query");
+        return 0;
+    }
+
+    std::string term;
+    int pagenum = self->query->getFirstMatchPage(*pydoc->doc, term);
+
+    // Return a tuple (pagenum,term)
+    PyObject *pterm = PyUnicode_FromString(term.c_str());
+    PyObject *ppagenum = PyLong_FromLong(pagenum);
+    PyObject *tup = PyTuple_New(2);
+    PyTuple_SetItem(tup, 0, ppagenum);
+    PyTuple_SetItem(tup, 1, pterm);
+    return tup;
+}
+
+
 PyDoc_STRVAR(doc_Query_getsnippets,
              "getsnippets(doc, maxoccs = -1, ctxwords = -1, sortbypage=False, "
              "methods = object, nohl=False))\n"
@@ -1433,6 +1474,8 @@ static PyMethodDef Query_methods[] = {
      doc_Query_getgroups},
     {"makedocabstract", (PyCFunction)Query_makedocabstract, 
      METH_VARARGS|METH_KEYWORDS, doc_Query_makedocabstract},
+    {"getfirstmatchpage", (PyCFunction)Query_getFirstMatchPage, 
+     METH_VARARGS|METH_KEYWORDS, doc_Query_getFirstMatchPage},
     {"getsnippets", (PyCFunction)Query_getsnippets, 
      METH_VARARGS|METH_KEYWORDS, doc_Query_getsnippets},
     {"scroll", (PyCFunction)Query_scroll, 
@@ -1650,6 +1693,115 @@ Db_getDoc(recoll_DbObject* self, PyObject *args, PyObject *kwargs)
     }
     pydoc->rcldb = self->rcldb;
     return (PyObject *)pydoc;
+}
+
+static PyObject *
+Db_getEnclosing(recoll_DbObject *self, PyObject  *args)
+{
+    LOGDEB0("Db_getEnclosing\n");
+    recoll_DocObject *pydoc = 0;
+    if (!PyArg_ParseTuple(args, "O!:Db_getEnclosing", &recoll_DocType, &pydoc)) {
+        return 0;
+    }
+    if (!self->rcldb) {
+        PyErr_SetString(PyExc_AttributeError, "db");
+        return 0;
+    }
+    if (pydoc->doc == 0) {
+        LOGERR("Db_getEnclosing: doc not found " << pydoc->doc << "\n");
+        PyErr_SetString(PyExc_AttributeError, "doc");
+        return 0;
+    }
+    std::string udi, url, ipath;
+    if (!FileInterner::getEnclosingUDI(*pydoc->doc, udi, url, ipath)) {
+        // Empty ipath
+        Py_RETURN_NONE;
+    }
+    recoll_DocObject *pypdoc =
+        (recoll_DocObject *)PyObject_CallObject((PyObject *)&recoll_DocType, 0);
+    if (!pypdoc)
+        return 0;
+    if (!self->rcldb->getDoc(udi, pydoc->doc->idxi, *(pypdoc->doc), true)) {
+        PyErr_SetString(PyExc_AttributeError, "Parent Doc not found");
+        return 0;
+    }
+    // getDoc() actually never fails. It indicates an unfound doc by setting pc to -1. This can
+    // happen if, e.g., the handler did not set a "self-doc" during indexing.
+    // We fill up url and ipath in this case so that the doc can still be used to retrieve a
+    // further parent.
+    if (pypdoc->doc->pc == -1) {
+        pypdoc->doc->url = url;
+        pypdoc->doc->ipath = ipath;
+        pypdoc->doc->meta["title"] = "";
+        pypdoc->doc->meta["filename"] = "";
+    }
+    pypdoc->rcldb = self->rcldb;
+    return (PyObject *)pypdoc;
+}
+
+static PyObject *
+Db_hasSubDocs(recoll_DbObject *self, PyObject  *args)
+{
+    LOGDEB0("Db_hasSubDocs\n");
+    recoll_DocObject *pydoc = 0;
+    if (!PyArg_ParseTuple(args, "O!:Db_hasSubDocs", &recoll_DocType, &pydoc)) {
+        return 0;
+    }
+    if (!self->rcldb) {
+        PyErr_SetString(PyExc_AttributeError, "db");
+        return 0;
+    }
+    if (pydoc->doc == 0) {
+        LOGERR("Db_hasSubDocs: doc not found " << pydoc->doc << "\n");
+        PyErr_SetString(PyExc_AttributeError, "doc");
+        return 0;
+    }
+
+    auto result = self->rcldb->hasSubDocs(*pydoc->doc);
+    return Py_BuildValue("i", result);
+}
+
+static PyObject *
+Db_getSubDocs(recoll_DbObject *self, PyObject  *args)
+{
+    LOGDEB0("Db_getSubDocs\n");
+    recoll_DocObject *pydoc = 0;
+    if (!PyArg_ParseTuple(args, "O!:Db_getSubDocs", &recoll_DocType, &pydoc)) {
+        return 0;
+    }
+    if (!self->rcldb) {
+        PyErr_SetString(PyExc_AttributeError, "db");
+        return 0;
+    }
+    if (pydoc->doc == 0) {
+        LOGERR("Db_getSubDocs: doc not found " << pydoc->doc << "\n");
+        PyErr_SetString(PyExc_AttributeError, "doc");
+        return 0;
+    }
+    std::vector<Rcl::Doc> subdocs;
+    self->rcldb->getSubDocs(*pydoc->doc, subdocs);
+    
+    PyObject *reslist = PyList_New(0);
+    for (const auto& doc : subdocs) {
+        recoll_DocObject *pydoc =
+            (recoll_DocObject *)PyObject_CallObject((PyObject *)&recoll_DocType, 0);
+        if (!pydoc) {
+            PyErr_SetString(PyExc_EnvironmentError, "doc create failed");
+            return 0;
+        }
+        pydoc->rcldb = self->rcldb;
+        *pydoc->doc = doc;
+        movedocfields(self->rcldb->getConf(), pydoc->doc);
+        PyList_Append(reslist,  (PyObject*)pydoc);
+        Py_DECREF(pydoc);
+    }
+
+    if (PyErr_Occurred()) {
+        Py_DECREF(reslist);
+        return NULL;
+    } else {
+        return reslist;
+    }
 }
 
 static PyObject *
@@ -1976,6 +2128,18 @@ static PyMethodDef Db_methods[] = {
     {"getDoc",(PyCFunction)Db_getDoc, METH_VARARGS|METH_KEYWORDS,
      "getDoc(udi, idxidx=0) -> Doc.\n"
      "Retrieve document from given udi and index number (default 0, main index)."
+    },
+    {"getEnclosing",(PyCFunction)Db_getEnclosing, METH_VARARGS|METH_KEYWORDS,
+     "getEnclosing(doc) -> Doc.\n"
+     "Retrieve parent document of document. Returns None if input doc is standalone."
+    },
+    {"hasSubDocs",(PyCFunction)Db_hasSubDocs, METH_VARARGS|METH_KEYWORDS,
+     "hasSubDocs(doc) -> Bool.\n"
+     "Check if document has children documents."
+    },
+    {"getSubDocs",(PyCFunction)Db_getSubDocs, METH_VARARGS|METH_KEYWORDS,
+     "getSubDocs(doc) -> list of docs.\n"
+     "Return a list of all (recursively) contained documents for doc."
     },
     {"cursor", (PyCFunction)Db_query, METH_NOARGS,
      "cursor() -> Query. Alias for query(). Return query object."

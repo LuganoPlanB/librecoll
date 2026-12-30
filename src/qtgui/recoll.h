@@ -45,7 +45,12 @@ class RclDynConf;
 extern RclDynConf *g_dynconf;
 class AdvSearchHist;
 extern AdvSearchHist *g_advshistory;
+class QSettings;
+extern QSettings *g_settings;
 
+// Language for the user interface, manual, etc.
+// This is set in main with a command line option -L, a ui pref, or the system locale.
+extern std::vector<std::string> uiLanguages();
 
 extern TempFile *rememberTempFile(TempFile);
 extern void forgetTempFile(std::string &fn);

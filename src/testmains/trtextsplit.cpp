@@ -232,6 +232,7 @@ static const char *teststrings[] = {
     "real\xe2\x80\x90hyphen",
     "real\xe2\x80\x90\nhyphen",
     "hyphen-\nminus",
+    "I.B.M.",
 };
 const int teststrings_cnt = sizeof(teststrings)/sizeof(char *);
 

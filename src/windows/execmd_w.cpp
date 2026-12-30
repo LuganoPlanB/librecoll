@@ -28,6 +28,7 @@
 #include <iostream>
 #include <sstream>
 #include <unordered_map>
+#include <mutex>
 
 #include <psapi.h>
 
@@ -37,6 +38,8 @@
 #include "closefrom.h"
 
 using namespace std;
+
+static std::mutex o_mutex;
 
 //////////////////////////////////////////////
 // Helper routines
@@ -48,18 +51,14 @@ static void printError(const string& text)
 }
 
 /**
-   Append the given argument to a command line such that
-   CommandLineToArgvW will return the argument string unchanged.
-   Arguments in a command line should be separated by spaces; this
-   function does not add these spaces. The caller must append spaces 
-   between calls.
-    
-   @param arg Supplies the argument to encode.
-   @param cmdLine Supplies the command line to which we append
-   the encoded argument string.
-   @param force Supplies an indication of whether we should quote
-   the argument even if it does not contain any characters that 
-   would ordinarily require quoting.
+ * Append the given argument to a command line such that CommandLineToArgvW will return
+ *  the argument string unchanged.
+ * Arguments in a command line should be separated by spaces; this function does not add
+ *  these spaces. The caller must append spaces between calls.
+ * @param arg Supplies the argument to encode.
+ * @param cmdLine Supplies the command line to which we append the encoded argument string.
+ * @param force Supplies an indication of whether we should quote the argument even if it does not 
+ *  contain any characters that would ordinarily require quoting.
 */
 static void argQuote(const string& arg, string& cmdLine, bool force = false)
 {
@@ -111,8 +110,7 @@ static string argvToCmdLine(const string& cmd, const vector<string>& args)
 }
 
 // Merge the father environment with the variable specified in m_env
-static wchar_t *mergeEnvironment(
-    const std::unordered_map<string, string>& addenv)
+static wchar_t *mergeEnvironment(const std::unordered_map<string, string>& addenv)
 {
     // Retrieve existing environment.
     wchar_t *wenvir = GetEnvironmentStringsW();
@@ -136,8 +134,8 @@ static wchar_t *mergeEnvironment(
     FreeEnvironmentStringsW(wenvir);
 
     // Merge our values
-    for (auto it = addenv.begin(); it != addenv.end(); it++) {
-        envirmap[it->first] = it->second;
+    for (const auto& [nm, val] : addenv) {
+        envirmap[nm] = val;
     }
 
     // Create environment block
@@ -146,9 +144,9 @@ static wchar_t *mergeEnvironment(
     // converting the strings, but do worst case instead. one utf-8
     // byte can't convert to more than one wchar
     int sz = 0;
-    for (auto it = envirmap.begin(); it != envirmap.end(); it++) {
+    for (const auto& [nm, val] : envirmap) {
         // the +2 is for '=' and '\0'
-        sz += sizeof(wchar_t) * static_cast<int>((it->first.size() + it->second.size() + 2)); 
+        sz += sizeof(wchar_t) * static_cast<int>((nm.size() + val.size() + 2)); 
     }
     sz += sizeof(wchar_t); // final 0
 
@@ -156,11 +154,11 @@ static wchar_t *mergeEnvironment(
     if (nullptr == nenvir)
         return nenvir;
     wchar_t *cp = nenvir;
-    for (const auto& entry : envirmap) {
-        utf8towchar(entry.first, cp, sz);
+    for (const auto& [nm, val] : envirmap) {
+        utf8towchar(nm, cp, sz);
         cp += wcslen(cp);
         *cp++ = L'=';
-        utf8towchar(entry.second, cp, sz);
+        utf8towchar(val, cp, sz);
         cp += wcslen(cp);
         *cp++ = 0;
     }
@@ -177,23 +175,22 @@ static bool is_exe(const string& path)
     return path_isfile(path);
 }
 
-// In mt programs the static vector computations below needs a call
-// from main before going mt. This is done by rclinit and saves having
-// to take a lock on every call
-
-// Try appending executable suffixes to the base name and see if we
-// have something
+// Try appending executable suffixes to the base name and see if we have something
 static bool is_exe_base(const string& path)
 {
+    static std::mutex exts_mutex;
     static vector<string> exts;
-    if (exts.empty()) {
-        const char *ep = getenv("PATHEXT");
-        if (!ep || !*ep) {
-            ep = ".com;.exe;.bat;.cmd";
+    {
+        std::scoped_lock<std::mutex> lock(exts_mutex);
+        if (exts.empty()) {
+            const char *ep = getenv("PATHEXT");
+            if (!ep || !*ep) {
+                ep = ".com;.exe;.bat;.cmd";
+            }
+            string eps(ep);
+            trimstring(eps, ";");
+            stringToTokens(eps, exts, ";");
         }
-        string eps(ep);
-        trimstring(eps, ";");
-        stringToTokens(eps, exts, ";");
     }
 
     if (is_exe(path))
@@ -264,11 +261,9 @@ static int getVMMBytes(HANDLE hProcess)
     PROCESS_MEMORY_COUNTERS pmc;
     const int MB = 1024 * 1024;
     if (GetProcessMemoryInfo(hProcess, &pmc, sizeof(pmc))) {
-        LOGDEB2("ExecCmd: getVMMBytes paged Kbs " <<
-                pmc.QuotaPagedPoolUsage/1024 << " non paged "  <<
+        LOGDEB2("ExecCmd: getVMMBytes paged Kbs " << pmc.QuotaPagedPoolUsage/1024 << " non paged " <<
                 pmc.QuotaNonPagedPoolUsage/1024 << " Kbs\n");
-        return int(pmc.QuotaPagedPoolUsage / MB +
-                   pmc.QuotaNonPagedPoolUsage / MB);
+        return int(pmc.QuotaPagedPoolUsage / MB + pmc.QuotaNonPagedPoolUsage / MB);
     }
     return -1;
 }
@@ -279,16 +274,15 @@ static int getVMMBytes(HANDLE hProcess)
 class ExecCmd::Internal {
 public:
     Internal(int flags)
-        : m_advise(0), m_provide(0), m_timeoutMs(1000), m_rlimit_as_mbytes(0),
-          m_flags(flags) {
+        : m_flags(flags) {
         reset();
     }
 
-    std::unordered_map<string, string>   m_env;
-    ExecCmdAdvise   *m_advise;
-    ExecCmdProvide  *m_provide;
-    int              m_timeoutMs;
-    int m_rlimit_as_mbytes;
+    std::unordered_map<string, string> m_env;
+    ExecCmdAdvise   *m_advise{nullptr};
+    ExecCmdProvide  *m_provide{nullptr};
+    int              m_timeoutMs{1000};
+    int m_rlimit_as_mbytes{0};
     int m_flags;
     
     // We need buffered I/O for getline. The Unix version uses netcon's
@@ -308,7 +302,6 @@ public:
     void reset() {
         m_buf.resize(0);
         m_bufoffs = 0;
-        m_stderrFile.erase();
         m_killRequest = false;
         m_hOutputRead = NULL;
         m_hInputWrite = NULL;
@@ -316,8 +309,7 @@ public:
         memset(&m_oInputWrite, 0, sizeof(m_oInputWrite));
         ZeroMemory(&m_piProcInfo, sizeof(PROCESS_INFORMATION));
     }
-    bool preparePipes(bool has_input, HANDLE *hChildInput,
-                      bool has_output, HANDLE *hChildOutput,
+    bool preparePipes(bool has_input, HANDLE *hChildInput, bool has_output, HANDLE *hChildOutput,
                       HANDLE *hChildError);
     bool tooBig();
 };
@@ -327,7 +319,7 @@ public:
 // send the break, and restore normal break processing
 static bool sendIntr(int pid)
 {
-    LOGDEB("execmd_w: sendIntr -> "  << (pid) << "\n" );
+    LOGDEB("execmd_w: sendIntr -> " << pid << "\n");
     bool needDetach = false;
     if (GetConsoleWindow() == NULL) {
         needDetach = true;
@@ -364,7 +356,7 @@ static bool sendIntr(int pid)
 #endif
 
     if (needDetach) {
-        LOGDEB("execmd_w: sendIntr detaching console\n" );
+        LOGDEB("execmd_w: sendIntr detaching console\n");
         if (!FreeConsole()) {
             int err = GetLastError();
             LOGERR("execmd_w: sendIntr: FreeConsole failed: " << err << "\n");
@@ -380,7 +372,7 @@ static bool sendIntr(int pid)
 class ExecCmdRsrc {
 public:
     ExecCmdRsrc(ExecCmd::Internal *parent) 
-        : m_parent(parent), m_active(true) {
+        : m_parent(parent) {
     }
     void inactivate() {
         m_active = false;
@@ -411,14 +403,12 @@ public:
                         goto breakloop;
                     case Timeout:
                         if (i == 2) {
-                            TerminateProcess(m_parent->m_piProcInfo.hProcess,
-                                             0xffff);
+                            TerminateProcess(m_parent->m_piProcInfo.hProcess, 0xffff);
                         }
                     }
                 }
             } else {
-                TerminateProcess(m_parent->m_piProcInfo.hProcess,
-                                 0xffff);
+                TerminateProcess(m_parent->m_piProcInfo.hProcess, 0xffff);
             }
         breakloop:
             CloseHandle(m_parent->m_piProcInfo.hProcess);
@@ -429,7 +419,7 @@ public:
     }
 private:
     ExecCmd::Internal *m_parent;
-    bool    m_active;
+    bool    m_active{true};
 };
 
 ExecCmd::ExecCmd(int flags)
@@ -456,7 +446,12 @@ void ExecCmd::useVfork(bool)
 
 bool ExecCmd::which(const string& cmd, string& exe, const char* path)
 {
+    // Note: the static split PATH init is normally guarded by a single call inside
+    // recollinit(), before we start threads. For the sake of safety we anyway protect it
+    // with a mutex, it's not a frequent call anyway
+    static std::mutex path_mutex;
     static vector<string> s_pathelts;
+
     vector<string> pathelts;
     vector<string> *pep;
 
@@ -464,6 +459,7 @@ bool ExecCmd::which(const string& cmd, string& exe, const char* path)
         make_path_vec(path, pathelts);
         pep = &pathelts;
     } else {
+        std::scoped_lock<std::mutex> lock(path_mutex);
         if (s_pathelts.empty()) {
             const char *ep = getenv("PATH");
             make_path_vec(ep, s_pathelts);
@@ -485,8 +481,8 @@ bool ExecCmd::which(const string& cmd, string& exe, const char* path)
         return false;
     }
 
-    for (auto it = pep->begin(); it != pep->end(); it++) {
-        exe = path_cat(*it, cmd);
+    for (const auto& pathent : *pep) {
+        exe = path_cat(pathent, cmd);
         if (is_exe_base(exe)) {
             return true;
         }
@@ -561,8 +557,7 @@ bool ExecCmd::Internal::tooBig()
         return false;
     int mbytes = getVMMBytes(m_piProcInfo.hProcess);
     if (mbytes > m_rlimit_as_mbytes) {
-        LOGINFO("ExecCmd:: process mbytes " << mbytes << " > set limit " <<
-                m_rlimit_as_mbytes << "\n");
+        LOGINFO("ExecCmd:: process mbytes " << mbytes << " > set limit "<<m_rlimit_as_mbytes<<"\n");
         m_killRequest = true;
         return true;
     }
@@ -698,13 +693,28 @@ bool ExecCmd::Internal::preparePipes(bool has_input,HANDLE *hChildInput,
         }
     }
 
-    // Stderr: output to file or inherit. We don't support the file thing
-    // for the moment
-    if (false && !m_stderrFile.empty()) {
-        // Open the file set up the child handle: TBD
-        printError("preparePipes: m_stderrFile not empty");
+    // Stderr: output to file or inherit.
+    if (!m_stderrFile.empty()) {
+        // Open (or create) the file and give the child an inheritable handle
+        // to it. Use append mode, like the Unix version. The handle also needs
+        // SYNCHRONIZE access for the child to use it as a standard handle.
+        auto wfn = utf8towchar(m_stderrFile);
+        sa.bInheritHandle = TRUE;
+        hErrorWrite = CreateFileW(
+            wfn.get(),
+            FILE_APPEND_DATA | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &sa, OPEN_ALWAYS, // create if it does not exist
+            FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hErrorWrite == INVALID_HANDLE_VALUE) {
+            printError("preparePipes: CreateFile(stderr)");
+            goto errout;
+        }
+        // FILE_APPEND_DATA makes the child's writes go to the end of the
+        // file, but be explicit about the position for good measure.
+        SetFilePointer(hErrorWrite, 0, NULL, FILE_END);
     } else {
-        // Let the child inherit our standard input
+        // Let the child inherit our standard error
         HANDLE hstd = GetStdHandle(STD_ERROR_HANDLE);
         if (hstd == INVALID_HANDLE_VALUE) {
             printError("preparePipes: GetStdHandle(stderr)");
@@ -734,18 +744,19 @@ errout:
     return false;
 }
 
-// Create a child process 
-int ExecCmd::startExec(const string &cmd, const vector<string>& args,
-                       bool has_input, bool has_output)
+// Create a child process.
+// I have no idea of why this needs to be a critical section, but without the lock, a
+// multithreaded recollindex process ends up hanging when it has more than 2 threads in the
+// front stage (extraction). Curiously, 2 threads seem ok.
+int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_input,bool has_output)
 {
+    std::scoped_lock<std::mutex> lock(o_mutex);
     { // Debug and logging
         string command = cmd + " ";
-        for (vector<string>::const_iterator it = args.begin();
-             it != args.end(); it++) {
-            command += "{" + *it + "} ";
+        for (const auto& arg: args) {
+            command += "{" + arg + "} ";
         }
-        LOGDEB("ExecCmd::startExec: (" << has_input << "|" << has_output <<
-               ") " << command << "\n");
+        LOGDEB("ExecCmd::startExec: (" << has_input << "|" << has_output << ") " << command << "\n");
     }
 
     // What if we're called twice ? First make sure we're clean
@@ -761,8 +772,7 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args,
     HANDLE hInputRead;
     HANDLE hOutputWrite;
     HANDLE hErrorWrite;
-    if (!m->preparePipes(has_input, &hInputRead, has_output, 
-                         &hOutputWrite, &hErrorWrite)) {
+    if (!m->preparePipes(has_input, &hInputRead, has_output, &hOutputWrite, &hErrorWrite)) {
         LOGERR("ExecCmd::startExec: preparePipes failed\n");
         return -1;
     }
@@ -847,8 +857,7 @@ int ExecCmd::send(const string& data)
     WaitResult waitRes = Wait(m->m_oInputWrite.hEvent, m->m_timeoutMs);
     DWORD dwWritten;
     if (waitRes == Ok) {
-        if (!GetOverlappedResult(m->m_hInputWrite, 
-                                 &m->m_oInputWrite, &dwWritten, TRUE)) {
+        if (!GetOverlappedResult(m->m_hInputWrite, &m->m_oInputWrite, &dwWritten, TRUE)) {
             err = GetLastError();
             LOGERR("ExecCmd::send: GetOverLappedResult: err " << err << "\n");
             return -1;
@@ -866,7 +875,7 @@ int ExecCmd::send(const string& data)
         }
         return -1;
     }
-    LOGDEB2("ExecCmd::send: returning " << (int(dwWritten)) << "\n");
+    LOGDEB2("ExecCmd::send: returning " << dwWritten << "\n");
     return dwWritten;
 }
 
@@ -900,10 +909,9 @@ int ExecCmd::receive(string& data, int cnt)
         const int BUFSIZE = 4096;
         CHAR chBuf[BUFSIZE];
         int toread = cnt > 0 ? MIN(cnt - totread, BUFSIZE) : BUFSIZE;
-        BOOL bSuccess = ReadFile(m->m_hOutputRead, chBuf, toread,
-                                 NULL, &m->m_oOutputRead);
+        BOOL bSuccess = ReadFile(m->m_hOutputRead, chBuf, toread, NULL, &m->m_oOutputRead);
         DWORD err = GetLastError();
-        LOGDEB1("receive: ReadFile: success " <<bSuccess<<" err "<< err << "\n");
+        LOGDEB1("receive: ReadFile: success " << bSuccess<< " err " << err << "\n");
         if (!bSuccess && err != ERROR_IO_PENDING) {
             if (err != ERROR_BROKEN_PIPE)
                 LOGERR("ExecCmd::receive: ReadFile error: " << err << "\n");
@@ -914,12 +922,10 @@ int ExecCmd::receive(string& data, int cnt)
         WaitResult waitRes = Wait(m->m_oOutputRead.hEvent, m->m_timeoutMs);
         if (waitRes == Ok) {
             DWORD dwRead;
-            if (!GetOverlappedResult(m->m_hOutputRead, &m->m_oOutputRead,
-                                     &dwRead, TRUE)) {
+            if (!GetOverlappedResult(m->m_hOutputRead, &m->m_oOutputRead, &dwRead, TRUE)) {
                 err = GetLastError();
                 if (err && err != ERROR_BROKEN_PIPE) {
-                    LOGERR("ExecCmd::recv:GetOverlappedResult: err " << err <<
-                           "\n");
+                    LOGERR("ExecCmd::recv:GetOverlappedResult: err " << err << "\n");
                     return -1;
                 }
             }
@@ -1047,8 +1053,7 @@ int ExecCmd::wait()
     DWORD exit_code = -1;
     if (!m->m_killRequest && m->m_piProcInfo.hProcess) {
         // Wait until child process exits.
-        while (WaitForSingleObject(m->m_piProcInfo.hProcess, m->m_timeoutMs)
-               == WAIT_TIMEOUT) {
+        while (WaitForSingleObject(m->m_piProcInfo.hProcess, m->m_timeoutMs) == WAIT_TIMEOUT) {
             LOGDEB("ExecCmd::wait: timeout (ok)\n");
             if (m->m_advise) {
                 m->m_advise->newData(0);
@@ -1160,7 +1165,7 @@ int ExecCmd::doexec(const string &cmd, const vector<string>& args,
 }
 
 // Static
-bool ExecCmd::backtick(const vector<string> cmd, string& out)
+bool ExecCmd::backtick(const vector<string>& cmd, string& out)
 {
     vector<string>::const_iterator it = cmd.begin();
     it++;

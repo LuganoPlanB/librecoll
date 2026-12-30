@@ -32,21 +32,17 @@ _g_mswindows = sys.platform == "win32"
 _g_execdir = os.path.dirname(sys.argv[0])
 
 _g_config = rclconfig.RclConfig()
-_g_debugfile = _g_config.getConfParam("filterdebuglog")
-_g_errfout = None
+_g_loglevel = _g_config.getConfParam("handlerloglevel")
+if _g_loglevel:
+    _g_loglevel = int(_g_loglevel)
+else:
+    _g_loglevel = 2
+_g_errfout = sys.stderr
 
 
-def logmsg(msg):
-    global _g_debugfile, _g_errfout
-    if _g_debugfile and not _g_errfout:
-        try:
-            _g_errfout = open(_g_debugfile, "a")
-        except:
-            pass
-    if _g_errfout:
-        print("%s" % msg, file=_g_errfout)
-    elif not _g_mswindows:
-        print("%s" % msg, file=sys.stderr)
+def logmsg(msg, loglevel=4):
+    if loglevel <= _g_loglevel:
+        print(f"{msg}", file=_g_errfout)
 
 
 # Convert to bytes if not already such.
@@ -162,13 +158,17 @@ class SafeTmpDir:
         self.toptmp = None
         self.tmpdir = None
 
+    def onexc(self, func, path, excinfo):
+        logmsg(f"Error deleting {path}: {excinfo}", loglevel=2)
+
     def __del__(self):
         if self.toptmp:
             try:
                 if self.tmpdir:
-                    shutil.rmtree(self.tmpdir, True)
+                    shutil.rmtree(self.tmpdir, onexc=self.onexc)
                 os.rmdir(self.toptmp)
             except Exception as err:
+                logmsg("delete dir failed for " + self.toptmp, loglevel=2)
                 if self.em:
                     self.em.rclog("delete dir failed for " + self.toptmp)
 
@@ -215,19 +215,17 @@ class RclExecM(cmdtalk.CmdTalk):
             self.maxmembersize = 50 * 1024
         self.maxmembersize = self.maxmembersize * 1024
 
-        # Tell cmdtalk where to log
-        self.debugfile = _g_config.getConfParam("filterdebuglog")
         # Some of our params are binary, cmdtalk should not decode them
         self.nodecodeinput = True
-
+        self.loglevel = _g_loglevel
         super().__init__()
 
-    def rclog(self, s, doexit=0, exitvalue=1):
-        # On windows, and I think that it changed quite recently (Qt
-        # change?), we get stdout as stderr?? So don't write at all if
-        # output not a file until this mystery is solved
-        if self.debugfile or sys.platform != "win32":
-            super().log(s, doexit, exitvalue)
+    def rclog(self, s, level=2, doexit=0, exitvalue=1):
+        # Windows: We used to suppress output if not outputting to a file because we
+        # thought at a point that this was polluting stdout. Seems that it was a fluke
+        # or somehow corrected.
+        if level <= self.loglevel:
+            super().log(s, level=level, doexit=doexit, exitvalue=exitvalue)
 
     def config(self):
         return _g_config
@@ -291,7 +289,7 @@ class RclExecM(cmdtalk.CmdTalk):
             self.answer("", "", eof, RclExecM.fileerror)
             return
 
-        # self.rclog("processmessage: ok %s eof %s ipath %s"%(ok, eof, ipath))
+        #self.rclog("processmessage: ok %s eof %s ipath %s" % (ok, eof, ipath), level=2)
         if ok:
             self.answer(data, ipath, eof)
         else:

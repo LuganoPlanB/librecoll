@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
 
 # Python version of the Image Tag extractor for Recoll, using pyexiv2. This is less thorough than
-# the rclimg Perl version using exiftool but may still be useful if you don't want to use Perl.
+# the rclimg Perl version using exiftool and the main use is to interface to image OCR (which the
+# Perl script can't do).
 #
-# The Python extension interfaces with the C++ libexiv2 library by using Boost-Python, which is
-# cumbersome. Its default build uses g++ which probably makes it incompatible with the default
-# Windows Python distributions. I did not try to port it on Windows, where we use the more basic
-# piexif-based rclimg1.py for running OCR.
-#
-# This has been extended to support running OCR, which the Perl script does not do.
-
+# This would be difficult to port to Windows, where we use the rclimgp.py script when enabling image
+# OCR. This executes the Perl script as a command to extract the tags (quite slow, so only enable it
+# for OCR).
 
 import sys
 import os
@@ -33,6 +30,7 @@ pyexiv2_titles = {
     "Xmp.dc.title",
     "Xmp.lr.hierarchicalSubject",
     "Xmp.MicrosoftPhoto.LastKeywordXMP",
+    "Xmp.photoshop.Headline",
 }
 
 iptc_titles = {
@@ -73,6 +71,7 @@ class ImgTagExtractor(RclBaseHandler):
         keys = metadata.exif_keys + metadata.iptc_keys + metadata.xmp_keys
         mdic = {}
         for k in keys:
+            #self.em.rclog(f"{k} {metadata[k]} {str(metadata[k].raw_value)}")
             # we skip numeric keys and undecoded makernote data
             if k != "Exif.Photo.MakerNote" and not khexre.match(k):
                 mdic[k] = str(metadata[k].raw_value)
@@ -88,7 +87,8 @@ class ImgTagExtractor(RclBaseHandler):
             title = ""
             for v in ttdata:
                 v = v.replace("[", "").replace("]", "").replace("'", "")
-                title += v + " "
+                title += v + ", "
+            title = title.rstrip(", ")
             docdata += rclexecm.makebytes("<title>" + title + "</title>\n")
 
         # Dates
@@ -141,7 +141,7 @@ class ImgTagExtractor(RclBaseHandler):
         # everything is indexed and allows previewing them
         flddata = b""
         for k, v in mdic.items():
-            flddata += rclexecm.makebytes(k + " : " + rclexecm.htmlescape(mdic[k]) + "<br />")
+            flddata += rclexecm.makebytes(k + " : " + rclexecm.htmlescape(mdic[k]) + "<br/>\n")
         if len(flddata) > 1:
             docdata += b"<H3>F_I_E_L_D_S:</H3>\n<PRE>"
             docdata += flddata

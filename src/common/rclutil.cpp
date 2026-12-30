@@ -143,6 +143,8 @@ template void trimmeta<unordered_map<string, string>>(unordered_map<string, stri
 #ifdef _WIN32
 // On Windows, we use a subdirectory named "rcltmp" inside the windows
 // temp location to create the temporary files in.
+// Note that we don't try to support long paths as GetTempFileNameW() is documented
+// as not supporting them (max returned path: MAX_PATH).
 static const string& path_wingetrcltmpdir()
 {
     // Constant: only need to compute once
@@ -154,7 +156,7 @@ static const string& path_wingetrcltmpdir()
             LOGERR("path_wingetrcltmpdir: wchartoutf8 failed. Using c:/Temp\n");
             tdir = "C:/Temp";
         }
-        LOGDEB1("path_wingetrcltmpdir(): gettemppathw ret: " << tdir << "\n");
+        LOGDEB1("path_wingetrcltmpdir(): GetTempPathW ret: " << tdir << "\n");
         tdir = path_cat(tdir, "rcltmp");
         if (!path_exists(tdir)) {
             if (!path_makepath(tdir, 0700)) {
@@ -169,12 +171,11 @@ static bool path_gettempfilename(string& filename, string&)
 {
     string tdir = tmplocation();
     LOGDEB0("path_gettempfilename: tdir: [" << tdir << "]\n");
-    wchar_t dbuf[MAX_PATH + 1];
-    utf8towchar(tdir, dbuf, MAX_PATH);
+    auto dbuf = utf8towchar(tdir);
 
     wchar_t buf[MAX_PATH + 1];
     static wchar_t prefix[]{L"rcl"};
-    GetTempFileNameW(dbuf, prefix, 0, buf);
+    GetTempFileNameW(dbuf.get(), prefix, 0, buf);
     wchartoutf8(buf, filename);
 
     // Windows will have created a temp file, we delete it.
@@ -186,26 +187,6 @@ static bool path_gettempfilename(string& filename, string&)
     path_slashize(filename);
     LOGDEB1("path_gettempfilename: filename: [" << filename << "]\n");
     return true;
-}
-
-// Convert X:/path to /X/path for path splitting inside the index
-string path_slashdrive(const string& path)
-{
-    string npath;
-    if (path_hasdrive(path)) {
-        npath.append(1, '/');
-        npath.append(1, path[0]);
-        if (path_isdriveabs(path)) {
-            npath.append(path.substr(2));
-        } else {
-            // This should be an error really
-            npath.append(1, '/');
-            npath.append(path.substr(2));
-        }
-    } else {
-        npath = path; ///??
-    }
-    return npath;
 }
 
 #else // !_WIN32 ->
@@ -456,15 +437,6 @@ bool printableUrl(const string& fcharset, const string& in, string& out)
     return true;
 }
 
-string url_gpathS(const string& url)
-{
-#ifdef _WIN32
-    return path_slashdrive(url_gpath(url));
-#else
-    return url_gpath(url);
-#endif
-}
-
 std::string json_string(const std::string& in)
 {
     std::string out{'"'};
@@ -509,7 +481,8 @@ std::string utf8datestring(const std::string& format, struct tm *tm)
     string u8date;
 #ifdef _WIN32
     wchar_t wformat[200];
-    utf8towchar(format, wformat, 199);
+    // utf8towchar expects capacity in bytes
+    utf8towchar(format, wformat, 2*199);
     wchar_t wdate[250];
     wcsftime(wdate, 250, wformat, tm);
     wchartoutf8(wdate, u8date);

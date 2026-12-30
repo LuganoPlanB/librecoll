@@ -39,7 +39,7 @@ void ConfigSwitchW::init()
             m_qdirs.push_back(path2qs(e));
     }
     m_qdirs.push_back(tr("Choose other"));
-    for (const auto& e : qAsConst(m_qdirs)) {
+    for (const auto& e : std::as_const(m_qdirs)) {
         dirsCMB->addItem(e);
     }
     connect(this, SIGNAL(finished(int)), this, SLOT(done(int)));
@@ -64,8 +64,13 @@ void ConfigSwitchW::done(int result)
     }
     auto recoll = path_cat(path_thisexecdir(), "recoll");
     std::vector<std::string> args{"-c", qs2path(qconf)};
-    ExecCmd cmd(ExecCmd::EXF_SHOWWINDOW);
-    if (cmd.startExec(recoll, args, false, false) == 0) {
-        _exit(0);
+    // Note: we want a dynamic object here so that it's not deleted at once when returning from the
+    // fileExit() function, which does happen because it just causes app->exec() to return in main()
+    // We can't call simply call exit() here as there is cleanup to be done *especially* in
+    // SingleApplication() (for the latter, no cleanup means shm segments around and impossible to
+    // restart recoll on the same config without manual cleanup).
+    ExecCmd *cmd = new ExecCmd(ExecCmd::EXF_SHOWWINDOW);
+    if (cmd->startExec(recoll, args, false, false) == 0) {
+        m_parent->fileExit();
     }
 }
