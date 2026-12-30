@@ -416,7 +416,7 @@ else
         'utils/netcon.cpp',
     ]
 endif
-librecoll_incdir = include_directories(
+librecoll_incdirs = [
     'aspell',
     'bincimapmime',
     'common',
@@ -426,9 +426,12 @@ librecoll_incdir = include_directories(
     'rcldb',
     'unac',
     'utils',
-    'windows',
     'xaposix',
-)
+]
+if host_machine.system() == 'windows'
+    librecoll_incdirs += 'windows'
+endif
+librecoll_incdir = include_directories(librecoll_incdirs)
 
 if librecoll_needed
     if host_machine.system() == 'windows'

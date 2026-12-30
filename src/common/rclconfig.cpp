@@ -2227,8 +2227,8 @@ bool RclConfig::processFilterCmd(std::vector<std::string>& cmd) const
     // mimeconf, but we now rely on the .py extension for better sharing of mimeconf.
     std::string ext = path_suffix(*it);
     if ("py" == ext) {
-        it = cmd.insert(it, findFilter("python"));
-        it++;
+        it = cmd.insert(it, {findFilter("python"), "-B"});
+        it += 2;
     } else if ("pl" == ext) {
         it = cmd.insert(it, findFilter("perl"));
         it++;

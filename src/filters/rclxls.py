@@ -73,6 +73,7 @@ class XLSFilter:
             return (
                 [
                     sys.executable,
+                    "-B",
                     cmd,
                     "--dump-mode=canonical-xml",
                     "--utf-8",

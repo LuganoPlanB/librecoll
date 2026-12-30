@@ -290,6 +290,8 @@ def isolated_profile(root, package):
     home, appdata, scratch = (root / name for name in ("home", "appdata", "temp"))
     for directory in (profile, documents, work, home, appdata, scratch):
         directory.mkdir()
+    cache = profile / "cache"
+    cache.mkdir()
     system_root = Path(os.environ["SystemRoot"])
     env = {
         "SystemRoot": str(system_root), "WINDIR": str(system_root),
@@ -300,7 +302,7 @@ def isolated_profile(root, package):
     }
     (profile / "recoll.conf").write_text(
         f'topdirs = "{documents.as_posix()}"\n'
-        f'cachedir = {(profile / "cache").as_posix()}\ndbdir = xapiandb\n',
+        f'cachedir = {cache.as_posix()}\ndbdir = xapiandb\n',
         encoding="utf-8",
     )
     return profile, documents, work, env

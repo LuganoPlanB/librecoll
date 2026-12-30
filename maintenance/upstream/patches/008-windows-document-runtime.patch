@@ -1,0 +1,82 @@
+diff --git a/src/common/rclconfig.cpp b/src/common/rclconfig.cpp
+index a512a36665c548a6ab5af7f21b3856c30010043f..8a55980b71e036fc8e23d88f63d10168a7989b40 100644
+--- a/src/common/rclconfig.cpp
++++ b/src/common/rclconfig.cpp
+@@ -2227,8 +2227,8 @@ bool RclConfig::processFilterCmd(std::vector<std::string>& cmd) const
+     // mimeconf, but we now rely on the .py extension for better sharing of mimeconf.
+     std::string ext = path_suffix(*it);
+     if ("py" == ext) {
+-        it = cmd.insert(it, findFilter("python"));
+-        it++;
++        it = cmd.insert(it, {findFilter("python"), "-B"});
++        it += 2;
+     } else if ("pl" == ext) {
+         it = cmd.insert(it, findFilter("perl"));
+         it++;
+diff --git a/src/filters/rclppt.py b/src/filters/rclppt.py
+index faee6ff0a26967dfa5673f2ef14726e6a5353849..ba52e934d0ffc9fcc297d75a6e7e1316363fb43b 100755
+--- a/src/filters/rclppt.py
++++ b/src/filters/rclppt.py
+@@ -45,7 +45,7 @@ class PPTFilter:
+         if cmd:
+             # ppt-dump.py often exits 1 with valid data. Ignore exit value
+             return (
+-                [sys.executable, cmd, "--no-struct-output", "--dump-text"],
++                [sys.executable, "-B", cmd, "--no-struct-output", "--dump-text"],
+                 PPTProcessData(self.em),
+                 rclexec1.Executor.opt_ignxval,
+             )
+diff --git a/src/filters/rclxls.py b/src/filters/rclxls.py
+index 253a6f3b94a1c90d8f32e5a2386ec83b2ee21eb0..61e899cce4024fb3d1aa18199d5d696e0442e3ea 100755
+--- a/src/filters/rclxls.py
++++ b/src/filters/rclxls.py
+@@ -73,6 +73,7 @@ class XLSFilter:
+             return (
+                 [
+                     sys.executable,
++                    "-B",
+                     cmd,
+                     "--dump-mode=canonical-xml",
+                     "--utf-8",
+diff --git a/src/python/recoll/recoll/rclconfig.py b/src/python/recoll/recoll/rclconfig.py
+index 92d23c68e209d4ec0b04b2bf2b049af418263a93..6aee375b68076c43b4239e7cd118523b876eadeb 100644
+--- a/src/python/recoll/recoll/rclconfig.py
++++ b/src/python/recoll/recoll/rclconfig.py
+@@ -92,18 +92,19 @@ class RclConfig:
+             self.datadir = os.environ["RECOLL_DATADIR"]
+         else:
+             if platsys == "Windows":
+-                # Note that this is not guaranteed to work if we come from the Python extension and
+-                # not started from a recoll filter. Then we try a guess, which will fail if recoll
+-                # is installed in a non-default (or multiple) place.
++                # The bundled module is copied into Share/filters and python/recoll.
++                moduledir = os.path.abspath(os.path.dirname(__file__))
+                 dirs = (
+-                    os.path.join(os.path.dirname(sys.argv[0]), "..", ".."),
+-                    "C:/Program Files (X86)/Recoll/",
+-                    "C:/Program Files/Recoll/",
+-                    "C:/install/recoll/",
++                    os.path.join(moduledir, ".."),
++                    os.path.join(moduledir, "..", "..", "Share"),
++                    os.path.join(os.path.dirname(sys.argv[0]), "..", "..", "Share"),
++                    "C:/Program Files (X86)/Recoll/Share",
++                    "C:/Program Files/Recoll/Share",
++                    "C:/install/recoll/Share",
+                 )
+                 for dir in dirs:
+-                    if os.path.exists(os.path.join(dir, "Share")):
+-                        self.datadir = os.path.join(dir, "Share")
++                    if os.path.isfile(os.path.join(dir, "examples", "recoll.conf")):
++                        self.datadir = os.path.abspath(dir)
+                         break
+             elif platsys == "Darwin":
+                 # On Darwin things are simpler because we don't supply a Python package. We are
+@@ -158,6 +159,8 @@ class RclConfig:
+         # Additional config directory, overrides system's, overridden by user's
+         if "RECOLL_CONFMID" in os.environ:
+             self.cdirs.append(os.environ["RECOLL_CONFMID"])
++        if platsys == "Windows":
++            self.cdirs.append(os.path.join(baseconfdir, "windows"))
+         self.cdirs.append(baseconfdir)
+         # msg("Config dirs: {self.cdirs}")
+ 

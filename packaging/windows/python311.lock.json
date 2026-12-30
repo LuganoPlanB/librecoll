@@ -1,0 +1,26 @@
+{
+  "version": "3.11.9",
+  "publisher_manifest": "https://www.python.org/ftp/python/3.11.9/windows-3.11.9.json",
+  "targets": {
+    "x86_64": {
+      "development": {
+        "url": "https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.zip",
+        "sha256": "4ba90a4ab8990891033d37ff04d2047fdae8948d0d2729a68d3a6a17c585b681"
+      },
+      "embedded": {
+        "url": "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embeddable-amd64.zip",
+        "sha256": "33b448f95fecb7c6f802157dbd5e6b40a2ad9bfc8b95ca634a06ba4073ad1ac0"
+      }
+    },
+    "arm64": {
+      "development": {
+        "url": "https://www.python.org/ftp/python/3.11.9/python-3.11.9-arm64.zip",
+        "sha256": "bf349dcc73119f82a4fde5ce579d7edf7f4b7ea83ee98c174320e5ef184111d4"
+      },
+      "embedded": {
+        "url": "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embeddable-arm64.zip",
+        "sha256": "d1db9bced6c6b4268f5afe2365c818dd540d97b2501865502abea4bc527e933e"
+      }
+    }
+  }
+}

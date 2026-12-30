@@ -277,6 +277,23 @@ string path_defaultrecollconfsubdir()
 // or c:/program files (x86)/recoll/share on Windows
 const string path_rclpkgdatadir()
 {
+#ifdef _WIN32
+    static const auto windows_alternatives = [] {
+        std::vector<std::string> paths;
+        // The bundled interpreter lives in Share/filters/python.
+        const auto exe_dir = path_thisexecdir();
+        const auto filters_dir = path_getfather(exe_dir);
+        const auto share_dir = path_getfather(filters_dir);
+        if (path_samepath(path_getsimple(exe_dir), "python") &&
+            path_samepath(path_getsimple(filters_dir), "filters") &&
+            path_samepath(path_getsimple(share_dir), "share")) {
+            paths.push_back(share_dir);
+        }
+        paths.emplace_back("c:/program files (x86)/recoll/Share");
+        paths.emplace_back("c:/program files/recoll/Share");
+        return paths;
+    }();
+#endif
     return path_pkgdatadir("recoll", "RECOLL_DATADIR",
 #ifdef RECOLL_AS_MAC_BUNDLE
                            // Always use relative to exe
@@ -289,9 +306,7 @@ const string path_rclpkgdatadir()
 #endif
 #endif
 #ifdef _WIN32
-                           // For the python extension (python.exe so path_execdir() is wrong)
-                           ,{"c:/program files (x86)/recoll/Share", "c:/program files/recoll/Share"},
-                           "examples/recoll.conf"
+                           ,windows_alternatives, "examples/recoll.conf"
 #endif
         );
 }
