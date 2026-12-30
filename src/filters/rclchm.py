@@ -13,11 +13,15 @@ import subprocess
 import rclexecm
 from rclexecm import logmsg as _deb
 
-# pychm has no official port to Python3, hence no package in the
-# standard place. Linux Recoll bundles a python3 port which is identical
-# to pychm, but named recollchm to avoid conflicts because it is installed
-# as a normal python package (in /usr/lib/pythonxx/dist-packages,
-# not recoll/filters.). No such issues on Windows
+# A few years ago, pychm had no official port to Python3.
+# Recoll then included a python3 port which is similar to pychm at the time of fork, but named
+# recollchm to avoid conflicts because it is installed as a normal Python package (in
+# /usr/lib/pythonxx/dist-packages, not recoll/filters.).
+# The Recoll package includes a trimmed version of the chmlib C code, and does not depend on an
+# external library.
+# The official pychm module was later ported to Python3 with an identical interface, and packaged by
+# some distributions, and that's what we try to use first, before the bundled one. In this case, we
+# do use the chmlib shared library.
 try:
     # First try the system (or recoll-local on Windows) version if any
     from chm import chm, chmlib
@@ -40,7 +44,7 @@ def getfile(chmfile, path):
         return ""
     res, doc = chmfile.RetrieveObject(ui)
     if not res:
-        _deb("RetrieveObject failed: %s" % path)
+        _deb(f"RetrieveObject failed: {path}", 2)
         return ""
     return doc
 

@@ -133,6 +133,7 @@ bool MimeHandlerExec::skip_to_document(const string& ipath)
 // format to text or html.
 bool MimeHandlerExec::next_document()
 {
+    LOGDEB("MimeHandlerExec::next_document(): [" << m_fn << "]\n");
     if (m_havedoc == false)
         return false;
     m_havedoc = false;
@@ -169,7 +170,10 @@ bool MimeHandlerExec::next_document()
     mexec.putenv(m_forPreview ? "RECOLL_FILTER_FORPREVIEW=yes" : "RECOLL_FILTER_FORPREVIEW=no");
     mexec.setrlimit_as(m_filtermaxmbytes);
     std::string errfile;
-    m_config->getConfParam("helperlogfilename", errfile);
+    if (!m_config->getConfParam("handlerlogfilename", errfile)) {
+        // back compat
+        m_config->getConfParam("helperlogfilename", errfile);
+    }
     if (!errfile.empty()) {
         mexec.setStderr(errfile);
     }

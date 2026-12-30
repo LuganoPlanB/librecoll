@@ -25,6 +25,7 @@ HEADERS += \
         fragbuts.h \
         idxmodel.h \
         idxsched.h \
+        portabcreat.h \
         preview_load.h \
         preview_plaintorich.h \
         preview_w.h \
@@ -61,6 +62,7 @@ SOURCES += \
         idxmodel.cpp \
         main.cpp \
         multisave.cpp \
+        portabcreat.cpp \
         preview_load.cpp \
         preview_plaintorich.cpp \
         preview_w.cpp \
@@ -97,6 +99,7 @@ FORMS   = \
         configswitch.ui \
         firstidx.ui \
         idxsched.ui \
+        portabcreat.ui \
         preview.ui \
         ptrans.ui \
         rclmain.ui \
@@ -134,8 +137,7 @@ i18n/recoll_sv.ts \
 i18n/recoll_tr.ts \
 i18n/recoll_uk.ts \
 i18n/recoll_xx.ts \
-i18n/recoll_zh_CN.ts \
-i18n/recoll_zh.ts
+i18n/recoll_zh_CN.ts
 
 windows {
   # NOTE: Copy this file into recoll-win.pro before building
@@ -152,7 +154,13 @@ windows {
   DEFINES += __WIN32__
   DEFINES += UNICODE
   RC_FILE = recoll.rc
-  QCBUILDLOC = Desktop_Qt_6_8_2_MSVC2022_64bit
+
+  # Qt version .
+  # All libs and non-GUI tools (e.g. recollindex) are built with a qt6 kit, they don't
+  # actually use Qt, only the kit compiler (MSVC).
+  # Only the GUI (this file) is optionally  built with qt5 (by changing the kit in qcreator).
+  # QCBUILDLOC points to the libs locations and only needs to change if we update the QT6 version.
+  QCBUILDLOC = Desktop_Qt_6_8_3_MSVC2022_64bit
 
   HEADERS += \
     winschedtool.h
@@ -161,7 +169,7 @@ windows {
   FORMS += \
     winschedtool.ui
 
-  INCLUDEPATH += ../common ../index ../internfile ../query ../unac \
+  INCLUDEPATH += ../windows ../common ../index ../internfile ../query ../unac \
               ../utils ../aspell ../rcldb ../qtgui ../xaposix \
               confgui widgets
     
@@ -169,6 +177,7 @@ windows {
     # MSVC. 
     RECOLLDEPS = $$PWD/../../../recolldeps/msvc
     DEFINES += USING_STATIC_LIBICONV
+    DEFINES += _CRT_NONSTDC_NO_WARNINGS
     SOURCES += ../windows/getopt.cc
     PRE_TARGETDEPS = \
       $$PWD/../qmake/build/librecoll/$$QCBUILDLOC-Release/release/recoll.lib
@@ -177,11 +186,11 @@ windows {
       $$RECOLLDEPS/libxml2/libxml2-2.9.4+dfsg1/win32/bin.msvc/libxml2.lib \
       $$RECOLLDEPS/libxslt/libxslt-1.1.29/win32/bin.msvc/libxslt.lib \
       $$PWD/../qmake/build/libxapian/$$QCBUILDLOC-Release/release/libxapian.lib \
-      $$RECOLLDEPS/wlibiconv/build/$$QCBUILDLOC-Release/release/iconv.lib \
+      $$RECOLLDEPS/wlibiconv/build/libiconv/$$QCBUILDLOC-Release/release/iconv.lib \
       $$RECOLLDEPS/libmagic/src/lib/libmagic.lib \
       $$RECOLLDEPS/regex/libregex.lib \
       $$RECOLLDEPS/zlib-1.2.11/zdll.lib \
-      -lrpcrt4 -lws2_32 -luser32 -lshell32 -lshlwapi -lpsapi -lkernel32
+      -lPathcch -lrpcrt4 -lws2_32 -luser32 -lshell32 -lOle32 -lshlwapi -lpsapi -lkernel32
   }
 }
 
@@ -196,7 +205,7 @@ defineTest(macxbundlebuild) {
 }
 
 macx:macxbundlebuild() {
-  QCBUILDLOC=Qt_6_7_3_for_macOS
+  QCBUILDLOC=Qt_6_9_3_for_macOS
   RECOLLDEPS = $$PWD/../../..
   QMAKE_APPLE_DEVICE_ARCHS = x86_64 arm64
   QMAKE_CXXFLAGS += -pthread -Wno-unused-parameter

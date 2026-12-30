@@ -438,7 +438,7 @@
     </message>
     <message>
         <source>Start folders</source>
-        <translation>Répertoires de départ</translation>
+        <translation type="vanished">Répertoires de départ</translation>
     </message>
     <message>
         <source>The list of folders/directories to be indexed. Sub-folders will be recursively processed. Default: your home.</source>
@@ -474,7 +474,7 @@
     </message>
     <message>
         <source>The list of folders/directories to be indexed, recursively with their sub-folders.&lt;br&gt;The &apos;~&apos; character expands to your home directory, which is the default initial value.</source>
-        <translation>La liste des dossiers/répertoires à indexer, de manière récursive avec leurs sous-dossiers. Le caractère &apos;~&apos; se développe en votre répertoire personnel, qui est la valeur initiale par défaut.</translation>
+        <translation type="vanished">La liste des dossiers/répertoires à indexer, de manière récursive avec leurs sous-dossiers. Le caractère &apos;~&apos; se développe en votre répertoire personnel, qui est la valeur initiale par défaut.</translation>
     </message>
     <message>
         <source> (by default, aspell suggests mispellings when a query has no results).</source>
@@ -487,6 +487,10 @@
     <message>
         <source>The name or path for a directory where to store the index&lt;br&gt;A non-absolute path is taken relative to the configuration directory. The default is &apos;xapiandb&apos;.</source>
         <translation>Le nom d&apos;un répertoire où stocker l&apos;index&lt;br&gt;Un chemin non absolu est pris par rapport au répertoire de configuration. La valeur par défaut est &apos;xapiandb&apos;.</translation>
+    </message>
+    <message>
+        <source>The list of folders/directories to be indexed, recursively with their sub-folders.&lt;br&gt;%USERPROFILE% or the &apos;~&apos; character expand to your user profile, which is the default The &apos;~&apos; character expands to your home directory, which is the default initial value.</source>
+        <translation type="vanished">La liste des dossiers/répertoires à indexer, de manière récursive avec leurs sous-dossiers.&lt;br&gt;%USERPROFILE% ou le caractère &apos;~&apos; se développent en votre répertoire personnel, qui est la valeur initiale par défaut.</translation>
     </message>
 </context>
 <context>
@@ -554,7 +558,11 @@ Ceci diminue les ressources consommées par l&apos;indexation et aide le chargem
     <name>ConfigSwitchDLG</name>
     <message>
         <source>Switch to other configuration</source>
-        <translation>Utiliser une autre configuration</translation>
+        <translation type="vanished">Utiliser une autre configuration</translation>
+    </message>
+    <message>
+        <source>Dialog</source>
+        <translation>Dialogue</translation>
     </message>
 </context>
 <context>
@@ -771,6 +779,13 @@ p, li { white-space: pre-wrap; }
     </message>
 </context>
 <context>
+    <name>HtmlDialog</name>
+    <message>
+        <source>Dialog</source>
+        <translation type="unfinished">Dialogue</translation>
+    </message>
+</context>
+<context>
     <name>IdxSchedW</name>
     <message>
         <source>Index scheduling setup</source>
@@ -905,6 +920,66 @@ Cliquez sur Annuler si vous voulez modifier le fichier de configuration avant le
     <message>
         <source>Save</source>
         <translation>Sauvegarder</translation>
+    </message>
+</context>
+<context>
+    <name>PortabCreatW</name>
+    <message>
+        <source>Index scheduling setup</source>
+        <translation type="unfinished">Paramétrage du planning d&apos;indexation</translation>
+    </message>
+    <message>
+        <source>Create portable installation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose exactly one directory</source>
+        <translation type="obsolete">Choisir exactement un répertoire</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="obsolete">Annuler</translation>
+    </message>
+    <message>
+        <source>
+&lt;!DOCTYPE HTML PUBLIC &quot;-//W3C//DTD HTML 4.0//EN&quot; &quot;http://www.w3.org/TR/REC-html40/strict.dtd&quot;&gt;
+&lt;html&gt;&lt;head&gt;
+&lt;meta name=&quot;qrichtext&quot; content=&quot;1&quot; /&gt;
+&lt;style type=&quot;text/css&quot;&gt;
+  p, li { white-space: pre-wrap; }
+  p { margin-top:0px; margin-bottom:0px;margin-left:0px; margin-right:0px;
+    -qt-block-indent:0; text-indent:0px;}
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body style=&quot;font-family:&apos;Sans Serif&apos;; font-size:10pt; font-weight:400; font-style:normal;&quot;&gt;
+&lt;p&gt;This tool creates a portable Recoll configuration on a movable volume (e.g. thumbdrive). 
+It will copy the %1 to the volume and create an initial configuration there. 
+The directory names for the %2 (&lt;em&gt;%3&lt;/em&gt;) and configuration (&lt;em&gt;recoll-config&lt;/em&gt;) are 
+used to detect a portable installation and should not be changed.
+&lt;/p&gt;
+&lt;/body&gt;&lt;/html&gt;
+                                      </source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+This will let you chose the location, and initialize it. 
+You will then need to start a new Recoll instance from the installation on the volume to run 
+indexing and queries there.
+                                      </source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>full Recoll installation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>AppImage executable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>executable location</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -1200,7 +1275,7 @@ Cliquez sur Annuler si vous voulez modifier le fichier de configuration avant le
     <message>
         <source>These are file name endings for files which will be indexed by name only 
 (no MIME type identification attempt, no decompression, no content indexing).</source>
-        <translation>Suffixes sélectionnant des fichiers qui seront indexés uniquement sur leur nom
+        <translation type="vanished">Suffixes sélectionnant des fichiers qui seront indexés uniquement sur leur nom
 (pas d&apos;identification de type MIME, pas de décompression, pas d&apos;indexation du contenu).</translation>
     </message>
     <message>
@@ -1210,6 +1285,20 @@ Cliquez sur Annuler si vous voulez modifier le fichier de configuration avant le
     <message>
         <source>These are patterns for file or directory names which should not be indexed.</source>
         <translation>Canevas définissant les fichiers ou répertoires qui ne doivent pas etre indexés.</translation>
+    </message>
+    <message>
+        <source>noContentSuffixes configuration variable: these are file name endings for files which will be indexed by name only 
+(no MIME type identification attempt, no decompression, no content indexing).</source>
+        <translation>Variable de configuration noContentSuffixes: suffixes sélectionnant des fichiers qui seront indexés uniquement sur leur nom
+(pas d&apos;identification de type MIME, pas de décompression, pas d&apos;indexation du contenu).</translation>
+    </message>
+    <message>
+        <source>Start folders</source>
+        <translation type="unfinished">Répertoires de départ</translation>
+    </message>
+    <message>
+        <source>The list of folders/directories to be indexed, recursively with their sub-folders.&lt;br&gt;%USERPROFILE% or the &apos;~&apos; character expand to your user profile, which is the default The &apos;~&apos; character expands to your home directory, which is the default initial value.</source>
+        <translation type="unfinished">La liste des dossiers/répertoires à indexer, de manière récursive avec leurs sous-dossiers.&lt;br&gt;%USERPROFILE% ou le caractère &apos;~&apos; se développent en votre répertoire personnel, qui est la valeur initiale par défaut.</translation>
     </message>
 </context>
 <context>
@@ -1296,15 +1385,31 @@ Cliquez sur Annuler si vous voulez modifier le fichier de configuration avant le
     </message>
     <message>
         <source>Copy Text</source>
-        <translation>Copier le texte</translation>
+        <translation type="vanished">Copier le texte</translation>
     </message>
     <message>
         <source>Copy &amp;File Path</source>
-        <translation>Copier le chemin du fichier</translation>
+        <translation type="vanished">Copier le chemin du fichier</translation>
     </message>
     <message>
         <source>Copy File Name</source>
-        <translation>Copier le nom du fichier</translation>
+        <translation type="vanished">Copier le nom du fichier</translation>
+    </message>
+    <message>
+        <source>Copy File &amp;Path</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy File &amp;Name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy &amp;Text</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Copy to File</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -2101,6 +2206,10 @@ Voulez vous afficher le dialogue de préférences ?</translation>
         <source> with additional message: </source>
         <translation>avec un message additionnel:</translation>
     </message>
+    <message>
+        <source>Semantic</source>
+        <translation>Sémantique</translation>
+    </message>
 </context>
 <context>
     <name>RclMainBase</name>
@@ -2488,6 +2597,30 @@ Voulez vous afficher le dialogue de préférences ?</translation>
         <source>    With failed files retrying</source>
         <translation>Avec retraitement des fichiers en échec</translation>
     </message>
+    <message>
+        <source>Filter file sizes</source>
+        <translation>Filtrer les tailles de fichier</translation>
+    </message>
+    <message>
+        <source>Minimum size (leave at 0 to disable)</source>
+        <translation>Taille minimale (mettre à 0 pour ignorer)</translation>
+    </message>
+    <message>
+        <source>Maximum size (leave at 0 to disable)</source>
+        <translation>Taille maximale (mettre à 0 pour ignorer)</translation>
+    </message>
+    <message>
+        <source>Check Recoll Web site for current Windows version</source>
+        <translation>Accéder au site Web de Recoll pour connaitre la version Windows actuelle</translation>
+    </message>
+    <message>
+        <source>Query Language cheat sheet</source>
+        <translation>Afficher le résumé du language d&apos;interrogation</translation>
+    </message>
+    <message>
+        <source>Create portable installation</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>RclTrayIcon</name>
@@ -2577,6 +2710,14 @@ Voulez vous afficher le dialogue de préférences ?</translation>
     <message>
         <source>Can&apos;t sort by inverse relevance</source>
         <translation>Impossible de trier par pertinence inverse</translation>
+    </message>
+    <message>
+        <source>Saving to CSV</source>
+        <translation>Enregistrement dans le fichier CSV</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
     </message>
 </context>
 <context>
@@ -3216,6 +3357,10 @@ Utiliser le lien &lt;b&gt;Afficher la requête en détail&lt;/b&gt; en cas de do
     <message>
         <source> differ from current preferences (kept)</source>
         <translation>sont différents des préférences (ignoré)</translation>
+    </message>
+    <message>
+        <source>Semantic</source>
+        <translation>Sémantique</translation>
     </message>
 </context>
 <context>
@@ -4656,7 +4801,7 @@ Ceci diminue les ressources consommées par l&apos;indexation et aide le chargem
     </message>
     <message>
         <source>Start with advanced search dialog open.</source>
-        <translation>Panneau de recherche avancée ouvert au démarrage.</translation>
+        <translation type="vanished">Panneau de recherche avancée ouvert au démarrage.</translation>
     </message>
     <message>
         <source>Start with sort dialog open.</source>
@@ -4902,7 +5047,7 @@ La valeur par défaut est 2%</translation>
     </message>
     <message>
         <source>Document filter choice style:</source>
-        <translation>Style de choix des filtres de documents :</translation>
+        <translation type="vanished">Style de choix des filtres de documents :</translation>
     </message>
     <message>
         <source>Buttons Panel</source>
@@ -5090,11 +5235,11 @@ La valeur par défaut est 2%</translation>
     </message>
     <message>
         <source>Simple search type</source>
-        <translation>Type de recherche simple</translation>
+        <translation type="vanished">Type de recherche simple</translation>
     </message>
     <message>
         <source>Clear/Search buttons</source>
-        <translation>Boutons d&apos;effacement/recherche</translation>
+        <translation type="vanished">Boutons d&apos;effacement/recherche</translation>
     </message>
     <message>
         <source>Disable the Ctrl+[0-9]/Shift+[a-z] shortcuts for jumping to table rows.</source>
@@ -5271,6 +5416,46 @@ La valeur par défaut est 2%</translation>
     <message>
         <source>Use dark background when displaying HTML in dark mode.</source>
         <translation>Utilisez un fond sombre lors de l&apos;affichage du HTML en mode sombre.</translation>
+    </message>
+    <message>
+        <source>Things we open when starting up.</source>
+        <translation>Fenetres ouvertes au démarrage</translation>
+    </message>
+    <message>
+        <source>Open at start:</source>
+        <translation>Ouver au démarrage:</translation>
+    </message>
+    <message>
+        <source>Advanced Search dialog</source>
+        <translation>Recherche Avancée</translation>
+    </message>
+    <message>
+        <source>Query Fragments window</source>
+        <translation>Fragments de recherche</translation>
+    </message>
+    <message>
+        <source>Document category choice style:</source>
+        <translation>Style de choix des filtres de documents :</translation>
+    </message>
+    <message>
+        <source>Search type</source>
+        <translation>Type de recherche</translation>
+    </message>
+    <message>
+        <source>Clear/Search</source>
+        <translation>Effacer/Rechercher</translation>
+    </message>
+    <message>
+        <source>Do not show the File Size tool in the side filters section</source>
+        <translation>Ne pas afficher le filtre de taille fichier</translation>
+    </message>
+    <message>
+        <source>File Size side filter</source>
+        <translation>Filtre de taille fichier</translation>
+    </message>
+    <message>
+        <source>&lt;em&gt;Also see the &quot;synthetic abstract&quot; parameters in the Search parameters tab</source>
+        <translation>&lt;em&gt;Voir aussi les &quot;paramètres de résumé&quot; dans l&apos;onglet des paramètres de recherche</translation>
     </message>
 </context>
 </TS>

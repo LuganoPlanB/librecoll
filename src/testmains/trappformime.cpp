@@ -10,6 +10,8 @@
 using namespace std;
 
 #include "appformime.h"
+#include "rclconfig.h"
+#include "rclinit.h"
 
 static char *thisprog;
 
@@ -63,7 +65,8 @@ int main(int argc, char *argv[])
         mime = argv[optind++];
     }
     string reason;
-    DesktopDb *ddb = DesktopDb::getDb();
+    RclConfig *config = recollinit(0, 0, 0, reason);
+    DesktopDb *ddb = DesktopDb::getDb(config);
     if (nullptr == ddb) {
         std::cerr << "Could not create desktop db\n";
         exit(1);

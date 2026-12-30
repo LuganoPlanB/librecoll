@@ -92,7 +92,7 @@ public:
     virtual void newline(size_t /*pos*/) {}
 
     int flags() {return m_flags;}
-    int maxwordlength() {return o_maxWordLength;}
+    size_t maxwordlength() {return o_maxWordLength;}
     
     // Static utility functions:
     enum CharClass {LETTER=256, SPACE=257, DIGIT=258, WILD=259, A_ULETTER=260, A_LLETTER=261,
@@ -116,7 +116,7 @@ public:
 
     /** Is char CJK ? */
     static bool isCJK(int c);
-    static bool isKATAKANA(int c);
+    static bool isJAPANESE(int c);
     static bool isHANGUL(int c);
     static bool isCHINESE(int c);
     /* Not split in words */
@@ -183,8 +183,8 @@ private:
     static bool o_deHyphenate; // false
     static int o_CJKNgramLen; // 2
     // Max term size in unicode characters.
-    static int o_maxWordLength; // set to 40 in texsplit.cpp
-    static int o_maxWordsInSpan; // 6
+    static size_t o_maxWordLength; // set to 40 in texsplit.cpp
+    static size_t o_maxWordsInSpan; // 6
     static bool o_numberDashSpans;
     
     int         m_flags;
@@ -195,12 +195,12 @@ private:
     // Words in span: byte positions of start and end of words in m_span. For example:
     // 0   4    9
     // bill@some.com -> (0,4) (5,9) (10,13)
-    std::vector <std::pair<int, int> > m_words_in_span;
+    std::vector <std::pair<size_t, size_t> > m_words_in_span;
 
     // Current word: no punctuation at all in there. Byte offset
     // relative to the current span and byte length
-    int           m_wordStart;
-    unsigned int  m_wordLen;
+    size_t        m_wordStart;
+    size_t        m_wordLen;
 
     // Currently inside number
     bool          m_inNumber;

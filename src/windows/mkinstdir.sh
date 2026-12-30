@@ -39,10 +39,10 @@ LIBMAGIC=${RCLDEPS}/msvc/libmagic
 # Qt. We always use qt6 except for some builds where the GUI (only) is built with qt5 (by changing
 # the kit in qcreator and rebuilding the GUI).
 qtsdir=release
-QTA=Desktop_Qt_6_8_2_MSVC2022_64bit-Release
+QTA=Desktop_Qt_6_8_3_MSVC2022_64bit-Release
 
-QTAG=Desktop_Qt_6_8_2_MSVC2022_64bit-Release
-QTBIN=C:/Qt/6.8.2/msvc2022_64/bin
+QTAG=recoll/Desktop_Qt_6_8_3_MSVC2022_64bit-Release
+QTBIN=C:/Qt/6.8.3/msvc2022_64/bin
 # QTBIN=C:/Qt/5.15.2/msvc2019_64/bin
 # QTAG=Desktop_Qt_5_15_2_MSVC2019_64bit-Release
 
@@ -50,10 +50,8 @@ QTBIN=C:/Qt/6.8.2/msvc2022_64/bin
 MINGWBIN=${RCLDEPS}/gcclibs
 
 # We use the mingw-compiled aspell program for building the dict
-ASPELL=${RCLDEPS}/aspell-0.60.7/aspell-installed
-# We use an msvc-built aspell lib for supporting a python extension used by the suggestion script
-LIBASPELL=${RCLDEPS}/msvc/aspell-0.60.7/
-
+ASPELLDICT=$RCLDEPS/aspell-en-dict
+ASPELL=${RCLDEPS}/aspell
 
 RCLW=$RCL/
 GUIBIN=$RCL/qtgui/build/${QTAG}/${qtsdir}/recoll.exe
@@ -64,8 +62,10 @@ XAPC=$RCLW/qmake/build/xapian-check/${QTA}/${qtsdir}/xapian-check.exe
 # Embedded Python version and tree
 PYTHONMINOR=12
 PYTHON=${RCLDEPS}python-3.12.4-embed-amd64
-UNRTF=${RCLDEPS}unrtf
+UNRTF=${RCLDEPS}unrtf-0.21.14
 ANTIWORD=${RCLDEPS}antiword
+ICONVDLL=/c/msys64/usr/bin/msys-iconv-2.dll
+MSYSDLL=/c/msys64/usr/bin/msys-2.0.dll
 EPUB=${RCLDEPS}epub-0.5.2
 FUTURE=${RCLDEPS}python2-future
 POPPLER=${RCLDEPS}poppler-22.04.0/
@@ -117,7 +117,6 @@ copyqt()
 #  > class ControlData(RecordModel, metaclass=ControlDataType):
 copypython()
 {
-    set -x
     mkdir -p ${DESTDIR}/Share/filters/python
     rsync -av $PYTHON/ ${DESTDIR}/Share/filters/python || exit 1
     chkcp $PYTHON/python.exe $DESTDIR/Share/filters/python/python.exe
@@ -137,12 +136,20 @@ copyrecoll()
     chkcp $LIBXSLT $DESTDIR
 
     chkcp $RCL/COPYING                  $DESTDIR/COPYING.txt
-    chkcp $RCL/doc/user/usermanual.html $DESTDIR/Share/doc
-    chkcp $RCL/doc/user/docbook-xsl.css $DESTDIR/Share/doc
-    mkdir -p $DESTDIR/Share/doc/webhelp
-    rsync -av $RCL/doc/user/webhelp/docs/* $DESTDIR/Share/doc/webhelp || exit 1
+    DESTDOC=$DESTDIR/Share/doc
+    chkcp $RCL/doc/user/usermanual.html $DESTDOC
+    chkcp $RCL/doc/user/docbook-xsl.css $DESTDOC
+    for lang in ru zh_CN; do
+        mkdir $DESTDOC/$lang
+        chkcp $RCL/doc/user/$lang/usermanual.html $DESTDOC/$lang/
+        chkcp $RCL/doc/user/$lang/docbook-xsl.css $DESTDOC/$lang/
+    done
+    mkdir -p $DESTDOC/webhelp
+    rsync -av $RCL/doc/user/webhelp/docs/* $DESTDOC/webhelp || exit 1
     chkcp $RCL/sampleconf/fields          $DESTDIR/Share/examples
     chkcp $RCL/sampleconf/fragment-buttons.xml  $DESTDIR/Share/examples
+    chkcp $RCL/sampleconf/fragment-buttons-fr.xml  $DESTDIR/Share/examples
+    chkcp $RCL/sampleconf/fragment-buttons-zh.xml  $DESTDIR/Share/examples
     chkcp $RCL/sampleconf/mimeconf        $DESTDIR/Share/examples
     chkcp $RCL/sampleconf/mimeview        $DESTDIR/Share/examples
     chkcp $RCL/sampleconf/mimemap         $DESTDIR/Share/examples
@@ -170,16 +177,12 @@ copyrecoll()
     chkcp $RCL/desktop/recoll.ico $DESTDIR/Share
 }
 
-copyredist()
-{
-    chkcp ${RCLDEPS}/vc_redist/VC_redist.x64.exe ${DESTDIR}/Share/dist
-}
-
 copyantiword()
 {
     bindir=$ANTIWORD/
     test -d $Filters/Resources || mkdir -p $FILTERS/Resources || exit 1
     chkcp  $bindir/antiword.exe            $FILTERS
+    chkcp ${MSYSDLL} $FILTERS
     rsync -av  $ANTIWORD/Resources/*       $FILTERS/Resources || exit 1
 }
 
@@ -192,7 +195,8 @@ copyunrtf()
     chkcp  $UNRTF/outputs/*.conf           $FILTERS/Share
     chkcp  $UNRTF/outputs/SYMBOL.charmap   $FILTERS/Share
     # libiconv-2 originally comes from mingw
-    chkcp $MISC/libiconv-2.dll $FILTERS
+    chkcp ${ICONVDLL} $FILTERS
+    chkcp ${MSYSDLL} $FILTERS
 }
 
 
@@ -224,7 +228,8 @@ copypoppler()
     # have to keep the structure of the directories.
     test -d $FILTERS/poppler/Library/bin || mkdir -p $FILTERS/poppler/Library/bin || \
         fatal cant create poppler directory
-    for f in pdfdetach.exe pdftotext.exe pdfinfo.exe pdftoppm.exe $POPPLER/Library/bin/*.dll ; do
+    for f in pdfdetach.exe pdftotext.exe pdfinfo.exe pdftoppm.exe pdftohtml.exe \
+             $POPPLER/Library/bin/*.dll ; do
         chkcp $POPPLER/Library/bin/`basename $f` $FILTERS/poppler/Library/bin/
     done
     cp -rp $POPPLER/share $FILTERS/poppler
@@ -233,7 +238,7 @@ copypoppler()
 copywpd()
 {
     DEST=$FILTERS/wpd
-    test -d $DEST || mkdir $DEST || fatal cant create poppler dir $DEST
+    test -d $DEST || mkdir $DEST || fatal cant create wpd dir $DEST
 
     for f in librevenge-0.0.dll librevenge-generators-0.0.dll \
              librevenge-stream-0.0.dll; do
@@ -267,14 +272,35 @@ copymagic()
 copyaspell()
 {
     DEST=$FILTERS
-    cp -rp $ASPELL $DEST || fatal "can't copy $ASPELL"
-    DEST=$DEST/aspell-installed/mingw32/bin
-    # Check that we do have an aspell.exe.
-    chkcp $ASPELL/mingw32/bin/aspell.exe $DEST
-    chkcp $MINGWBIN/libgcc_s_dw2-1.dll $DEST
-    chkcp $MINGWBIN/libstdc++-6.dll $DEST
-    chkcp $MINGWBIN/libwinpthread-1.dll $DEST
+    DEST_BIN=$DEST/aspell-installed/bin
+    DEST_LIB=$DEST/aspell-installed/lib
+    DEST_LIBDATA=$DEST/aspell-installed/lib/aspell-0.60
+    mkdir -p $DEST_BIN || exit 1
+    mkdir -p $DEST_LIBDATA || exit 1
 
+    # The mingw build can grok non-ASCII paths thanks to mingw32 magic
+    # (does not work with mingw64 or ucrt64), but it currently does not work.
+    # I think that the problem is that it has trouble detecting absolute paths
+    # so that it fails trying to create: 
+    # "D:/install/recoll/.../aspell-installed/lib/aspell-0.60/C:/Users/bill/.../aspdict.en.rws
+    # Needs some work.
+    aspellqtbuild=no
+    if test $aspellqtbuild = "yes";then
+        chkcp $ASPELL/build/aspell/${QTA}/${qtsdir}/aspell.exe $DEST_BIN
+        cp $ASPELL/data/* $DEST_LIBDATA || exit 1
+    else
+        ASPELL_INSTALLED=$ASPELL/aspell-installed/mingw32
+        chkcp $ASPELL_INSTALLED/bin/aspell.exe $DEST_BIN
+        # msys-ncursesw6.dll is only needed if we forget about --disable-curses, but...
+        for lib in msys-2.0.dll msys-stdc++-6.dll msys-ncursesw6.dll msys-gcc_s-seh-1.dll;do
+            chkcp $MSYS/bin/$lib $DEST_BIN
+        done
+        cp $ASPELL_INSTALLED/lib/aspell-0.60/* $DEST_LIBDATA || exit 1
+    fi
+    cp -rp $ASPELLDICT/* $DEST_LIBDATA || exit 1
+    # Not sure that this is actually needed
+    cp $ASPELL/modules/filter/modes/* $DEST_LIBDATA 
+    
     # Build and install the Python aspell expansion. We use the normal
     # Python install as the embedded one does not have the build files
     # (.h etc.).
@@ -282,7 +308,7 @@ copyaspell()
     "/c/Program Files/Python3${PYTHONMINOR}/python" setup-win.py bdist_wheel || exit 1
     PYASPDIST=dist/aspell_python_py3-1.15-cp3${PYTHONMINOR}-cp3${PYTHONMINOR}-win_amd64.whl
     ${DESTDIR}/Share/filters/python/python -m pip install --no-user ${PYASPDIST} || exit 1
-    chkcp $LIBASPELL/build/libaspell/${QTA}/${qtsdir}/aspell.dll \
+    chkcp $ASPELL/build/libaspell/${QTA}/${qtsdir}/aspell.dll \
           ${DESTDIR}/Share/filters/python/lib/site-packages
     popd
 }
@@ -299,6 +325,26 @@ copychm()
     popd
 }
 
+# We used to do this. Now ship the dlls instead
+copyredist()
+{
+    chkcp ${RCLDEPS}/vc_redist/VC_redist.x64.exe ${DESTDIR}/Share/dist
+}
+
+# Copy msvcp140.dll, vcruntime140.dll vcruntime140_1.dll where needed
+copymsvcrt()
+{
+    rtdir="/c/Windows/System32"
+    rtfiles="$rtdir/vcruntime140.dll $rtdir/vcruntime140_1.dll $rtdir/msvcp140.dll"
+    dstdirs="${DESTDIR} ${DESTDIR}/Share/filters/poppler/Library/bin"
+
+    for dir in $dstdirs; do
+        for rtfile in $rtfiles; do
+            chkcp $rtfile $dir
+        done
+    done
+}
+
 # Recoll python package. Only when compiled with msvc as this is what
 # the standard Python dist is built with
 copypyrecoll()
@@ -311,7 +357,7 @@ copypyrecoll()
     DEST=${DESTDIR}/Share/dist
     test -d $DEST || mkdir $DEST || fatal cant create $DEST
     rm -f ${DEST}/Recoll*.egg ${DEST}/Recoll*.whl
-    for v in 10 11 12 13;do
+    for v in 11 12 13 14 15;do
         PYRCLDIST=${PYRECOLL}/dist/Recoll-${VERSION}-cp3${v}-cp3${v}-win_amd64.whl
         if test ! -f ${PYRCLDIST}; then
             pushd ${PYRECOLL}
@@ -326,6 +372,55 @@ copypyrecoll()
         if test "$v" = "$PYTHONMINOR";then
             ${DESTDIR}/Share/filters/python/python -m pip install --no-user ${PYRCLDIST} || exit 1
         fi
+    done
+}
+
+# Insert or merge a manifest expressing support for long paths into an executable
+# Usage: setlongpath progpath input.manifest
+setlongpath()
+{
+    exe=$1
+    manifest=$2
+    progname=`basename "$exe" .exe`
+    sed -e "s/@NAME@/$progname/" < $manifest > tmp.manifest
+    # Test for existing manifest and merge, or just insert manifest
+    if mt.exe -inputresource:"$exe" -out:bogus.manifest; then
+        rm -f bogus.manifest
+        mt.exe -inputresource:"$exe" -manifest tmp.manifest -outputresource:"$exe" || \
+            fatal mt.exe failed for $exe
+    else
+        mt.exe -manifest tmp.manifest -outputresource:"$exe" || \
+            fatal mt.exe failed for $exe
+    fi
+}
+
+setlongpathall()
+{
+    WDESTDIR=`echo $DESTDIR | sed -e s,/,, -e s,/,:/,`
+    cd ${RCL}/windows/
+    for path in recoll.exe recollindex.exe recollq.exe rclstartw.exe \
+                Share/filters/antiword.exe \
+                Share/filters/pffinstall/mingw32/bin/pffexport.exe \
+                Share/filters/pffinstall/mingw32/bin/pffinfo.exe \
+                Share/filters/poppler/Library/bin/pdfdetach.exe \
+                Share/filters/poppler/Library/bin/pdfinfo.exe \
+                Share/filters/poppler/Library/bin/pdftoppm.exe \
+                Share/filters/poppler/Library/bin/pdftotext.exe \
+                Share/filters/unrtf.exe \
+                Share/filters/wpd/wpd2html.exe \
+                ; do
+        setlongpath "${WDESTDIR}/$path" longpath.manifest.in
+    done
+}
+
+deleteunusedexes()
+{
+    PYSCRIPTSDIR=${DESTDIR}/Share/filters/python/Scripts/
+    for prog in hwp5html.exe hwp5odt.exe hwp5proc.exe hwp5spec.exe hwp5txt.exe hwp5view.exe \
+                mid3cp.exe mid3iconv.exe mid3v2.exe moggsplit.exe mutagen-inspect.exe \
+                mutagen-pony.exe py7zr.exe
+    do
+        rm "$PYSCRIPTSDIR/$prog"
     done
 }
 
@@ -346,6 +441,7 @@ for d in doc examples examples/windows filters images translations; do
         fatal mkdir $d failed
 done
 
+
 # copyrecoll must stay before copyqt so that windeployqt can do its thing
 copyrecoll
 copyqt
@@ -359,6 +455,9 @@ copyaspell
 copychm
 copypyrecoll
 copymagic
-copyredist
+copymsvcrt
+deleteunusedexes
+
+setlongpathall
 
 echo "MKINSTDIR OK"

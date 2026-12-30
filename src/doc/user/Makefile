@@ -36,6 +36,7 @@ commonoptions=--stringparam section.autolabel 1 \
 # index.html chunk format target replaced by nicer webhelp (needs separate make) in webhelp/ subdir
 all: usermanual.html webh usermanual.pdf
 
+# Webhelp is not packaged on Debian. See readme in webhelp directory to set up
 webh:
 	make -C webhelp
         
@@ -57,7 +58,8 @@ usermanual.pdf: usermanual.xml recoll.conf.xml
 recoll.conf.xml: ../../sampleconf/recoll.conf
 	test -x $(UTILBUILDS)/confxml && $(UTILBUILDS)/confxml --docbook --sectlevel=1 \
         --idprefix=RCL.CONFIG.RECOLLCONF  \
-        ../../sampleconf/recoll.conf  > recoll.conf.xml || touch recoll.conf.xml
+        ../../sampleconf/recoll.conf  | sed -e 's/&nbsp;/ /' > recoll.conf.xml || \
+        touch recoll.conf.xml
 
 # Generating a restructured text version, for uploading to readthedocs.
 # Does not really work, the internal links are botched. pandoc

@@ -110,37 +110,45 @@ if test ! -f shared.sh ; then
     fatal must be run in the top test directory
 fi
 
-# We now want RECOLL_TESTDATA to be set always. No more relying on the default path
+# We require RECOLL_TESTDATA and TMPDIR to be set
 test -n "$RECOLL_TESTDATA" || fatal RECOLL_TESTDATA is not set
 test -n "$TMPDIR" || fatal TMPDIR is not set
 
+TESSERACTCMD=""
+
 if iswindows; then
+    test -n "$SOFFICECMD" || fatal SOFFICECMD is not set
     checkcmds recollq || exit 1
     if test x$noindex = x ; then
         checkcmds recollindex || exit 1
     fi
     export MSYS2_ARG_CONV_EXCL='*'
-    # badsuffs[1] notypes onlynames: tests need 'file' for mime id. onlynames is easy to fix.
-    # casediac, cjk koi8r: needs utf8 on the command line
+    TESSERACTCMD="tesseractcmd = c:/Program Files/Tesseract-OCR/tesseract.exe"
+
+    # Note: the embedded interpreter does not support PYTHONPATH
+    # https://bugs.python.org/issue28245
+    # This means that we can't test e.g. chinese on Windows.
+    # Would have to modify the python/python312._pth file.
+    # See https://docs.python.org/3/library/sys_path_init.html#pth-files
+    # export PYTHONPATH=D:/pytestvenv/Lib/site-packages
+
     # compressed: weird unix stuff
-    # conftree pyupdate rclconfig: shebang + choice of python.
-    # info kar kword lyx djvu dvi Maildir Maildir1 man purple scribus:
+    # pyupdate: TBD
+    # info kar kword lyx djvu dvi Maildir Maildir1 man purple scribus xattr:
     #   need unix command (info) or code (rclmidi) missing or filter is shell-script etc.
     # empty: fails because of differing dir sizes (0 vs 4096), not worth fixing
     # nonumbers: fails because of paths and testing on unix is enough
     # pdf-annots: needs the poppler glib bindings
     # postscript: needs ghostscript
-    # program: issues with suffix-less files
     # pythonapi: would need a lot of porting. Design windows-specific one?
-    # tibetan: utf-8 on cmdline
-    # xattr: unix-specific
     # xml: several files are also compressed or have bad suffixes
-    excluded="non-auto casediac conftree pyupdate rclconf cjk compressed info ipynb \
-              kar koi8r kword lyx \
+    excluded="non-auto compressed pyupdate info ipynb kar kword lyx \
               djvu dvi Maildir Maildir1 man empty nonumbers pdf-annots \
-              pdf-ocr pdfattach postscript purple pythonapi scribus xattr xml tibetan"
+              pdfattach postscript purple pythonapi scribus xattr xml"
 else
-    checkcmds recollq pxattr xadump || exit 1
+    test -n "$RECOLL_VENV" || fatal RECOLL_VENV is not set
+    checkcmds recollq pxattr xadump soffice || exit 1
+    SOFFICECMD=`which soffice`
     if test x$noindex = x ; then
         checkcmds recollindex || exit 1
     fi
@@ -192,7 +200,10 @@ export RECOLL_TESTCACHEDIR=$toptmp
 
 sed -e "s,@RECOLL_TESTS@,$RECOLL_TESTS,g" \
     -e "s,@RECOLL_TESTDATA@,$RECOLL_TESTDATA,g" \
+    -e "s,@TESSERACTCMD@,$TESSERACTCMD," \
+    -e "s,@RECOLL_VENV@,$RECOLL_VENV,g" \
     -e "s,@TMPDIR@,$TMPDIR,g" \
+    -e "s,@SOFFICECMD@,$SOFFICECMD,g" \
     -e "s,@RECOLL_TESTCACHEDIR@,$RECOLL_TESTCACHEDIR,g" \
     < $RECOLL_CONFDIR/recoll.conf.in \
     > $RECOLL_CONFDIR/recoll.conf || exit 1

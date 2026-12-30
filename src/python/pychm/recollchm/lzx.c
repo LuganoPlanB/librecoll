@@ -177,7 +177,9 @@ struct LZXstate *LZXinit(int window)
 
     /* allocate state and associated window */
     pState = (struct LZXstate *)malloc(sizeof(struct LZXstate));
-    if (!(pState->window = (UBYTE *)malloc(wndsize)))
+    if (pState == NULL)
+        return NULL;
+    if ((pState->window = (UBYTE *)malloc(wndsize)) == NULL)
     {
         free(pState);
         return NULL;
@@ -205,8 +207,10 @@ struct LZXstate *LZXinit(int window)
     pState->window_posn     = 0;
 
     /* initialise tables to 0 (because deltas will be applied to them) */
-    for (i = 0; i < LZX_MAINTREE_MAXSYMBOLS; i++) pState->MAINTREE_len[i] = 0;
-    for (i = 0; i < LZX_LENGTH_MAXSYMBOLS; i++)   pState->LENGTH_len[i]   = 0;
+    for (i = 0; i < LZX_PRETREE_MAXSYMBOLS + LZX_LENTABLE_SAFETY; i++) pState->PRETREE_len[i] = 0;
+    for (i = 0; i < LZX_MAINTREE_MAXSYMBOLS + LZX_LENTABLE_SAFETY; i++) pState->MAINTREE_len[i] = 0;
+    for (i = 0; i < LZX_LENGTH_MAXSYMBOLS + LZX_LENTABLE_SAFETY; i++)   pState->LENGTH_len[i]   = 0;
+    for (i = 0; i < LZX_ALIGNED_MAXSYMBOLS + LZX_LENTABLE_SAFETY; i++) pState->ALIGNED_len[i] = 0;
 
     return pState;
 }
@@ -268,8 +272,11 @@ int LZXreset(struct LZXstate *pState)
 
 #define ENSURE_BITS(n)							\
   while (bitsleft < (n)) {						\
-    bitbuf |= ((inpos[1]<<8)|inpos[0]) << (ULONG_BITS-16 - bitsleft);	\
+    if (endinp - inpos >= 2)						\
+      bitbuf |= ((ULONG)((inpos[1]<<8)|inpos[0])) << (ULONG_BITS-16 - bitsleft); \
+    /* else: past the end of input, feed zero bits; never read OOB */	\
     bitsleft += 16; inpos+=2;						\
+    if (inpos - endinp > 2) return DECR_ILLEGALDATA;			\
   }
 
 #define PEEK_BITS(n)   (bitbuf >> (ULONG_BITS - (n)))
@@ -323,7 +330,7 @@ int LZXreset(struct LZXstate *pState)
  * own special LZX way.
  */
 #define READ_LENGTHS(tbl,first,last) do { \
-  lb.bb = bitbuf; lb.bl = bitsleft; lb.ip = inpos; \
+  lb.bb = bitbuf; lb.bl = bitsleft; lb.ip = inpos; lb.end = endinp; \
   if (lzx_read_lens(pState, LENTABLE(tbl),(first),(last),&lb)) { \
     return DECR_ILLEGALDATA; \
   } \
@@ -352,6 +359,7 @@ static int make_decode_table(ULONG nsyms, ULONG nbits, UBYTE *length, UWORD *tab
     ULONG fill;
     ULONG pos         = 0; /* the current position in the decode table */
     ULONG table_mask  = 1 << nbits;
+    ULONG table_size  = table_mask + (nsyms << 1); /* allocated table entries */
     ULONG bit_mask    = table_mask >> 1; /* don't do 0 length codes */
     ULONG next_symbol = bit_mask; /* base of allocation for long codes */
 
@@ -389,6 +397,8 @@ static int make_decode_table(ULONG nsyms, ULONG nbits, UBYTE *length, UWORD *tab
                     for (fill = 0; fill < bit_num - nbits; fill++) {
                         /* if this path hasn't been taken yet, 'allocate' two entries */
                         if (table[leaf] == 0) {
+                            if ((next_symbol << 1) + 1 >= table_size)
+                                return 1; /* would write past the table */
                             table[(next_symbol << 1)] = 0;
                             table[(next_symbol << 1) + 1] = 0;
                             table[leaf] = next_symbol++;
@@ -419,6 +429,7 @@ struct lzx_bits {
   ULONG bb;
   int bl;
   UBYTE *ip;
+  UBYTE *end;
 };
 
 static int lzx_read_lens(struct LZXstate *pState, UBYTE *lens, ULONG first, ULONG last, struct lzx_bits *lb) {
@@ -428,6 +439,7 @@ static int lzx_read_lens(struct LZXstate *pState, UBYTE *lens, ULONG first, ULON
     register ULONG bitbuf = lb->bb;
     register int bitsleft = lb->bl;
     UBYTE *inpos = lb->ip;
+    UBYTE *endinp = lb->end; /* end of the input buffer, for ENSURE_BITS */
     UWORD *hufftbl;
 
     for (x = 0; x < 20; x++) {
@@ -465,16 +477,14 @@ static int lzx_read_lens(struct LZXstate *pState, UBYTE *lens, ULONG first, ULON
 }
 
 int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *outpos, int inlen, int outlen) {
-    UBYTE *endinp = inpos + inlen;
-    UBYTE *window = pState->window;
+    UBYTE *endinp;
+    UBYTE *window;
     UBYTE *runsrc, *rundest;
     UWORD *hufftbl; /* used in READ_HUFFSYM macro as chosen decoding table */
 
-    ULONG window_posn = pState->window_posn;
-    ULONG window_size = pState->window_size;
-    ULONG R0 = pState->R0;
-    ULONG R1 = pState->R1;
-    ULONG R2 = pState->R2;
+    ULONG window_posn;
+    ULONG window_size;
+    ULONG R0, R1, R2;
 
     register ULONG bitbuf;
     register int bitsleft;
@@ -483,6 +493,21 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
 
     int togo = outlen, this_run, main_element, aligned_bits;
     int match_length, length_footer, extra, verbatim_bits;
+
+    if (pState == NULL || inpos == NULL || outpos == NULL)
+        return DECR_ILLEGALDATA;
+    if (inlen < 0 || outlen < 0)
+        return DECR_ILLEGALDATA;
+    if (pState->window == NULL || (ULONG)outlen > pState->window_size)
+        return DECR_ILLEGALDATA;
+
+    window      = pState->window;
+    window_size = pState->window_size;
+    window_posn = pState->window_posn;
+    R0 = pState->R0;
+    R1 = pState->R1;
+    R2 = pState->R2;
+    endinp = inpos + inlen;
 
     INIT_BITSTREAM;
 
@@ -498,17 +523,19 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
     while (togo > 0) {
         /* last block finished, new block expected */
         if (pState->block_remaining == 0) {
+            ULONG new_block_type, new_block_length;
+
             if (pState->block_type == LZX_BLOCKTYPE_UNCOMPRESSED) {
                 if (pState->block_length & 1) inpos++; /* realign bitstream to word */
                 INIT_BITSTREAM;
             }
 
-            READ_BITS(pState->block_type, 3);
+            READ_BITS(new_block_type, 3);
             READ_BITS(i, 16);
             READ_BITS(j, 8);
-            pState->block_remaining = pState->block_length = (i << 8) | j;
+            new_block_length = (i << 8) | j;
 
-            switch (pState->block_type) {
+            switch (new_block_type) {
                 case LZX_BLOCKTYPE_ALIGNED:
                     for (i = 0; i < 8; i++) { READ_BITS(j, 3); LENTABLE(ALIGNED)[i] = j; }
                     BUILD_TABLE(ALIGNED);
@@ -528,14 +555,23 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
                     pState->intel_started = 1; /* because we can't assume otherwise */
                     ENSURE_BITS(16); /* get up to 16 pad bits into the buffer */
                     if (bitsleft > 16) inpos -= 2; /* and align the bitstream! */
-                    R0 = inpos[0]|(inpos[1]<<8)|(inpos[2]<<16)|(inpos[3]<<24);inpos+=4;
-                    R1 = inpos[0]|(inpos[1]<<8)|(inpos[2]<<16)|(inpos[3]<<24);inpos+=4;
-                    R2 = inpos[0]|(inpos[1]<<8)|(inpos[2]<<16)|(inpos[3]<<24);inpos+=4;
+                    if (endinp - inpos < 12) return DECR_ILLEGALDATA; /* need R0,R1,R2 */
+                    R0 = (ULONG)inpos[0]|((ULONG)inpos[1]<<8)|((ULONG)inpos[2]<<16)|((ULONG)inpos[3]<<24);inpos+=4;
+                    R1 = (ULONG)inpos[0]|((ULONG)inpos[1]<<8)|((ULONG)inpos[2]<<16)|((ULONG)inpos[3]<<24);inpos+=4;
+                    R2 = (ULONG)inpos[0]|((ULONG)inpos[1]<<8)|((ULONG)inpos[2]<<16)|((ULONG)inpos[3]<<24);inpos+=4;
+                    if (R0 == 0 || R1 == 0 || R2 == 0 ||
+                        R0 > window_size || R1 > window_size || R2 > window_size)
+                        return DECR_ILLEGALDATA;
                     break;
 
                 default:
                     return DECR_ILLEGALDATA;
             }
+
+            /* header parsed successfully; only now commit the new block,
+             * so a failed header parse never leaves unbuilt tables in place */
+            pState->block_type      = (UWORD)new_block_type;
+            pState->block_remaining = pState->block_length = new_block_length;
         }
 
         /* buffer exhaustion check */
@@ -611,6 +647,9 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
                                 match_offset = R2;
                                 R2 = R0; R0 = match_offset;
                             }
+
+                            if (match_offset == 0 || match_offset > window_size)
+                                return DECR_ILLEGALDATA;
 
                             rundest = window + window_posn;
                             runsrc  = rundest - match_offset;
@@ -693,6 +732,9 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
                                 R2 = R0; R0 = match_offset;
                             }
 
+                            if (match_offset == 0 || match_offset > window_size)
+                                return DECR_ILLEGALDATA;
+
                             rundest = window + window_posn;
                             runsrc  = rundest - match_offset;
                             window_posn += match_length;
@@ -747,7 +789,7 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
 
             while (data < dataend) {
                 if (*data++ != 0xE8) { curpos++; continue; }
-                abs_off = data[0] | (data[1]<<8) | (data[2]<<16) | (data[3]<<24);
+                abs_off = (LONG)data[0] | ((LONG)data[1]<<8) | ((LONG)data[2]<<16) | ((LONG)data[3]<<24);
                 if ((abs_off >= -curpos) && (abs_off < filesize)) {
                     rel_off = (abs_off >= 0) ? abs_off - curpos : abs_off + filesize;
                     data[0] = (UBYTE) rel_off;

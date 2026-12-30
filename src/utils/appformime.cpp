@@ -1,4 +1,4 @@
-/* Copyright (C) 2004-2024 J.F.Dockes
+/* Copyright (C) 2004-2026 J.F.Dockes
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
  *   the Free Software Foundation; either version 2 of the License, or
@@ -19,12 +19,18 @@
 
 #include <iostream>
 
+#include "rclconfig.h"
 #include "conftree.h"
 #include "fstreewalk.h"
 #include "pathut.h"
 #include "smallut.h"
+#include "log.h"
 
+#ifdef _WIN32
+static const std::string topappsdir;
+#else
 static const std::string topappsdir("/usr/share/applications");
+#endif
 static const std::string desktopext("desktop");
 
 static DesktopDb *theDb;
@@ -51,7 +57,7 @@ FsTreeWalker::Status FstCb::processone(
 
     ConfSimple dt(fn.c_str(), true);
     if (!dt.ok()) {
-        std::cerr << fn << " cant parse" << '\n';
+        //std::cerr << fn << " cant parse" << '\n';
         return FsTreeWalker::FtwOk;
     }
     std::string tp, nm, cmd, mt;
@@ -84,10 +90,10 @@ FsTreeWalker::Status FstCb::processone(
     return FsTreeWalker::FtwOk;
 }
 
-DesktopDb* DesktopDb::getDb()
+DesktopDb* DesktopDb::getDb(const RclConfig* config)
 {
     if (nullptr == theDb) {
-        theDb = new DesktopDb();
+        theDb = new DesktopDb(config);
     }
     if (theDb && theDb->m_ok)
         return theDb;
@@ -96,27 +102,84 @@ DesktopDb* DesktopDb::getDb()
 
 void DesktopDb::build(const std::string& dir)
 {
-    FstCb procapp(&m_appMap);
-    FsTreeWalker walker;
-    if (walker.walk(dir, procapp) != FsTreeWalker::FtwOk) {
-        m_ok = false;
-        m_reason = walker.getReason();
+    // dir will be unset in the case of global apps for Windows.
+    if (!dir.empty()) {
+        FstCb procapp(&m_appMap);
+        FsTreeWalker walker;
+        if (walker.walk(dir, procapp) != FsTreeWalker::FtwOk) {
+            m_reason = walker.getReason();
+            return;
+        }
     }
     m_ok = true;
 }
 
-DesktopDb::DesktopDb()
+DesktopDb::DesktopDb(const RclConfig *config)
+    : DesktopDb(config, topappsdir)
 {
-    build(topappsdir);
 }
 
-DesktopDb::DesktopDb(const std::string& dir)
+DesktopDb::DesktopDb(const RclConfig *config, const std::string& dir)
 {
+    m_config = std::make_unique<RclConfig>(*config);
     build(dir);
 }
 
+#ifdef _WIN32
+#include <windows.h>
+#include <shobjidl_core.h>
+#include <Objbase.h>
+
+static bool winAppForExt(
+    const std::string& ext, std::vector<DesktopDb::AppDef> *apps, std::string *reason)
+{
+    LOGERR("DesktopDb: winAppForExt: ext [" << ext << "]\n");
+    IEnumAssocHandlers* pEnum = nullptr;
+    auto wext = utf8towchar(ext);
+    HRESULT hr = SHAssocEnumHandlers(wext.get(), ASSOC_FILTER_RECOMMENDED, &pEnum);
+    if (FAILED(hr) || !pEnum) {
+        LOGERR("winAppForExt: SHAssocEnumHandlers failed for ext [" << ext << "]\n");
+        if (reason)
+            *reason = std::string("SHAssocEnumHandlers failed for ext [") + ext +"]";
+        return false;
+    }
+
+    IAssocHandler* pHandler = nullptr;
+    ULONG fetched = 0;
+    while (SUCCEEDED(pEnum->Next(1, &pHandler, &fetched)) && fetched == 1) {
+        PWSTR name = nullptr;
+        PWSTR uiName = nullptr;
+        pHandler->GetName(&name);
+        pHandler->GetUIName(&uiName);
+        if (nullptr != name && nullptr != uiName) {
+            std::string sname = name ? wchartoutf8(name) : "(none)";
+            std::string suiname= uiName ? wchartoutf8(uiName) : "(unknown)";
+            apps->emplace_back(suiname, sname);
+            LOGDEB0("DesktopDb: winAppForExt: " << suiname << " | Target: " << sname << "\n");
+        }
+        CoTaskMemFree(name);
+        CoTaskMemFree(uiName);
+        pHandler->Release();
+    }
+    pEnum->Release();
+    return true;
+}
+#endif
+
 bool DesktopDb::appForMime(const std::string& mime, std::vector<AppDef> *apps, std::string *reason)
 {
+#ifdef _WIN32
+    if (m_appMap.empty()) {
+        // Windows: global apps requested. We did not walk a directory. Use the system API.
+        std::string ext = m_config->getSuffixFromMimeType(mime);
+        if (ext.empty()) {
+            if (reason)
+                *reason = std::string("Could not compute extension for ") + mime;
+            return false;
+        }
+        return winAppForExt(ext, apps, reason);
+    }
+#endif
     auto it = m_appMap.find(mime);
     if (it == m_appMap.end()) {
         if (reason)
@@ -127,6 +190,7 @@ bool DesktopDb::appForMime(const std::string& mime, std::vector<AppDef> *apps, s
     return true;
 }
 
+// Only use for a local directory. Global apps result will be empty on Windows
 bool DesktopDb::allApps(std::vector<AppDef> *apps)
 {
     std::set<AppDef> allaps;

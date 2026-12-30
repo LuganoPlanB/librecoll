@@ -1111,7 +1111,7 @@ void ResList::onLinkClicked(const QUrl &qurl)
         if (!havedoc)
             return;
         LOGERR("Run script: [" << origorscript << "]\n");
-        DesktopDb ddb(path_cat(theconfig->getConfDir(), "scripts"));
+        DesktopDb ddb(theconfig, path_cat(theconfig->getConfDir(), "scripts"));
         DesktopDb::AppDef app;
         if (ddb.appByName(origorscript, app)) {
             QAction act(QString::fromUtf8(app.name.c_str()), this);

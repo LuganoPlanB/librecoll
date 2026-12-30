@@ -1,3 +1,142 @@
+recoll (1.46.3-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
+
+  * Fix unhandled exception in indexer (probably could not happen under
+    normal usage).
+  * GUI: config switching. Coming back to the same config did not work,
+    and could prevent further starts from the command line.
+  * chm handler: improve protection against bad data.
+  * Windows: enable multithreading. It appears that the last remaining
+    issue was that ExecCmd.startExec() needed to be exclusive.
+  * Windows: fix pdf attachment processing.
+  
+ -- Jean-Francois Dockes <jf@dockes.org>  Sat, 19 Dec 2026 15:20:00 +0100
+
+recoll (1.46.2-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
+
+  * Fix crash of KDE desktop caused by using select() in a context where
+    descriptor could be too big for select().
+  
+ -- Jean-Francois Dockes <jf@dockes.org>  Mon, 30 Nov 2026 20:20:00 +0100
+
+recoll (1.46.1-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
+
+  * Import contributed Chinese translation. Improve the GUI help function to
+    open the manual in the right language if available.
+  * GUI: fix: the Preview search was not working (no preset search terms) when a
+    side filter was set prior to the search.
+  * Fix: Running libreoffice soffice on big spreadsheets or Apple pages
+    documents would leave temporary files around.
+  * Windows: restore using mtime for up to date checks. Versions 1.43.13 to
+    1.46.0 incorrectly used CreationTime in most (not all) cases. This change
+    will cause some reindexing, but it was necessary.
+  * Windows: set the longPathAware attribute on all programs so that paths
+    longer than 260 characters can be processed on an appropriately configured
+    system. 
+  * Windows: image indexing: the handler can now process long and/or non-ASCII
+    paths. 
+  
+ -- Jean-Francois Dockes <jf@dockes.org>  Fri, 27 Nov 2026 09:40:00 +0100
+
+recoll (1.46.0-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
+
+  * Add option to use the MeCab text analyser for Japanese.
+  * GUI: fix preview sometimes not using the original document because of
+    missing UDI in Doc object.
+  * Windows: fix soffice execution (optionally needed for big spreadsheets).
+  * Windows: fix magic.mgc missing from distribution.
+  * Windows: update Python extension supported Python versions.
+  * Windows: recollq now properly processes non-ASCII command line arguments.
+  * MacOS bundle: do copy the .qm files. The GUI messages were only available
+    in English.
+  * MacOS: portable installs.
+  
+ -- Jean-Francois Dockes <jf@dockes.org>  Mon, 16 Nov 2026 14:20:00 +0100
+
+recoll (1.45.0-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
+
+  * Portable Recoll. Have a Recoll installation with its configuration and
+    data on a removable volume and use it elsewhere without needing a local
+    installation. See the
+    link:https://recoll.org/usermanual/webhelp/docs/RCL.CONFIG.PORTABLE.html[manual].
+  * New entry in the result list context menu to make a copy even if the
+    result is a regular file system file.
+  * New pyvirtualenv configuration parameter to specify a virtual
+    environment for all Recoll Python commands.
+  * Fix issue resulting in temporary file creation failing with long paths.
+  * Misc small fixes, see the git log.
+  
+ -- Jean-Francois Dockes <jf@dockes.org>  Fri, 23 Oct 2026 11:00:00 +0200
+
+recoll (1.44.2-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
+
+  * Fix crash in indexer caused by unprocessed NULL return from magic_file()
+  * Use soffice to process very big xslx spreadsheets, as we did for .ods
+    ones.
+  * Windows: fix disappearing app in singleapp + save to tray mode.
+  
+ -- Jean-Francois Dockes <jf@dockes.org>  Mon, 31 Aug 2026 10:09:00 +0200
+
+recoll (1.44.1-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
+
+  * Fixed several errors in Snippets selection and sorting. Esp. snippets with
+    group matches were sometimes wrongly discarded.
+  * Python API: incompatible change: in the rarely used SearchData-based part of
+    the API the test for an 'OR' request was reversed. With an unspecified type
+    parameters, queries defaulted to AND and still do. If the type was
+    specified, OR was used _except_ if the parameter value was "or" or "OR" in
+    which case an AND query was generated. The fix breaks older code setting the
+    parameter. 
+  * PPT: fixed issue in the old .ppt (not pptx) handler preventing access to
+    part of the document data (Error: PropertySetStream object has no attribute
+    getDirectoryStreamByName' message).
+  * Windows: the new antiword version can now process very small word docs
+    (which previously caused a "too small to handle" error message). Of course
+    the fix is also available from the antiword repository on framagit if you
+    want to build from source on Linux or Mac OS.
+  
+ -- Jean-Francois Dockes <jf@dockes.org>  Wed, 22 Jul 2026 08:15:00 +0200
+
+recoll (1.44.0-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
+
+  * Archive handlers (zip, rar, 7z, tar): avoid computing the name list
+    multiple times, this is extremely inefficient and could cause an order of
+    magnitude slowdown on, e.g., zip files with a high member count.
+  * krunner: add action to show the result inside its parent folder.
+  * Python extension: add Db.getEnclosing(doc), Db.hasSubDocs(doc), 
+    Db.getSubDocs(doc) and Query.getfirstmatchpage() methods.
+  * Fix (benign) memory leak during querues when simplifying the tree, the
+    pruned subtree was not deleted.
+  * Modify the mbox handler to allow working from memory: avoids creating a
+    temporary file for, e.g., a zipped mbox.
+  
+ -- Jean-Francois Dockes <jf@dockes.org>  Sun, 28 Jun 2026 15:45:00 +0200
+
+recoll (1.43.17-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
+
+  * Add disablelibmagic configuration parameter to force mime id command
+    use even when libmagic is compiled in.
+  
+ -- Jean-Francois Dockes <jf@dockes.org>  Tue, 12 May 2026 16:09:00 +0200
+
+recoll (1.43.16-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
+
+  * Windows: the test for file system occupation was inverted.
+  * When using soffice to extract text, use a separate UserInstallation
+    directory to avoid interfering with interactive sessions.
+  * GUI: the result list date format preference was not saved.
+  * GUI: add file size filter tool, and option to not show it.
+  * GUI: fix simple search mode start preference (was not actually saved).
+  * GUI: add option to open the query fragments tool when starting.
+  * GUI: add help menu entry to show the query language cheatsheet.
+  * Fix the OpenAI whisper interface module.
+  * appimage: arrange to allow running recollindex instead of the GUI
+    (RECOLL_APPIMAGE_COMMAND environment variable
+  * Add configuration parameter with list of MIME wildcard exprs for MIME
+    types which should use the stored text for previewing instead of
+    re-extracting the text. 
+  
+ -- Jean-Francois Dockes <jf@dockes.org>  Sun, 26 Apr 2026 17:17:00 +0200
+
 recoll (1.43.14-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
 
   * Python: queries would lose one Db object when iternext hit the end of

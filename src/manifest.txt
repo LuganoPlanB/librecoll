@@ -31,6 +31,10 @@ common/cstr.cpp
 common/cstr.h
 common/firstmatchline.cpp
 common/firstmatchline.h
+common/inituserconfig.cpp
+common/inituserconfig.h
+common/jasplitter.cpp
+common/jasplitter.h
 common/kosplitter.cpp
 common/kosplitter.h
 common/plaintorich.cpp
@@ -76,12 +80,16 @@ doc/user/00README.txt
 doc/user/Makefile
 doc/user/custom.xsl
 doc/user/docbook-xsl.css
-doc/user/docbook.css
 doc/user/frag-sample.png
 doc/user/recoll.conf.xml
-doc/user/usermanual-russian.html
+doc/user/ru/
+doc/user/ru/docbook-xsl.css
+doc/user/ru/usermanual.html
 doc/user/usermanual.html
 doc/user/usermanual.xml
+doc/user/zh_CN/
+doc/user/zh_CN/docbook-xsl.css
+doc/user/zh_CN/usermanual.html
 filters/
 filters/abiword.xsl
 filters/archivextract.py
@@ -91,6 +99,7 @@ filters/conftree.py
 filters/fb2.xsl
 filters/gnumeric.xsl
 filters/injectcommon.sh
+filters/jasplitter.py
 filters/kosplitter.py
 filters/msodump.zip
 filters/okular-note.xsl
@@ -256,6 +265,8 @@ internfile/mh_xslt.cpp
 internfile/mh_xslt.h
 internfile/mimehandler.cpp
 internfile/mimehandler.h
+internfile/moobfsxattrs.cpp
+internfile/moobfsxattrs.h
 internfile/myhtmlparse.cpp
 internfile/myhtmlparse.h
 internfile/txtdcode.cpp
@@ -294,8 +305,8 @@ kde/kioslave/kio_recoll/kio_recoll.h
 kde/kioslave/kio_recoll/recoll.json
 kde/krunner/
 kde/krunner/00README.txt
+kde/krunner/CMakeLists-KF5.txt
 kde/krunner/CMakeLists-KF6.txt
-kde/krunner/CMakeLists.txt
 kde/krunner/recollrunner.cpp
 kde/krunner/recollrunner.h
 kde/krunner/recollrunner.json
@@ -409,7 +420,6 @@ qtgui/i18n/recoll_sv.ts
 qtgui/i18n/recoll_tr.ts
 qtgui/i18n/recoll_uk.ts
 qtgui/i18n/recoll_xx.ts
-qtgui/i18n/recoll_zh.ts
 qtgui/i18n/recoll_zh_CN.ts
 qtgui/idxmodel.cpp
 qtgui/idxmodel.h
@@ -468,6 +478,9 @@ qtgui/mtpics/video.png
 qtgui/mtpics/wordprocessing.png
 qtgui/multisave.cpp
 qtgui/multisave.h
+qtgui/portabcreat.cpp
+qtgui/portabcreat.h
+qtgui/portabcreat.ui
 qtgui/preview.ui
 qtgui/preview_load.cpp
 qtgui/preview_load.h
@@ -546,6 +559,8 @@ qtgui/webcache.ui
 qtgui/widgets/
 qtgui/widgets/editdialog.h
 qtgui/widgets/editdialog.ui
+qtgui/widgets/htmldialog.h
+qtgui/widgets/htmldialog.ui
 qtgui/widgets/listdialog.h
 qtgui/widgets/listdialog.ui
 qtgui/widgets/qxtconfirmationmessage.cpp
@@ -617,6 +632,8 @@ rcldb/searchdatatox.cpp
 rcldb/searchdataxml.cpp
 rcldb/stemdb.cpp
 rcldb/stemdb.h
+rcldb/stemmap.cpp
+rcldb/stemmap.h
 rcldb/stoplist.cpp
 rcldb/stoplist.h
 rcldb/synfamily.cpp
@@ -629,6 +646,8 @@ rclgrep/rclgrep.cpp
 sampleconf/
 sampleconf/backends
 sampleconf/fields
+sampleconf/fragment-buttons-fr.xml
+sampleconf/fragment-buttons-zh.xml
 sampleconf/fragment-buttons.xml
 sampleconf/macos/
 sampleconf/macos/mimeview
@@ -688,6 +707,8 @@ utils/conftree.h
 utils/confxml.cpp
 utils/copyfile.cpp
 utils/copyfile.h
+utils/copytree.cpp
+utils/copytree.h
 utils/cpuconf.cpp
 utils/cpuconf.h
 utils/damlev.h
@@ -736,6 +757,7 @@ utils/utf8iter.cpp
 utils/utf8iter.h
 utils/wipedir.cpp
 utils/wipedir.h
+utils/wmain.h
 utils/workqueue.h
 utils/x11mon.cpp
 utils/x11mon.h

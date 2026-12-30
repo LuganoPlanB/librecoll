@@ -40,12 +40,6 @@
 
 using namespace std;
 
-// Do we need this? It would need to be called from recollinit
-// Call once, not reentrant
-// xmlInitParser();
-// LIBXML_TEST_VERSION;
-// Probably not:    xmlCleanupParser();
-        
 // XML parser as FileScan sink. We just call libxml with the data chunks. Once done, call getDoc to
 // obtain the parsed document.
 class FileScanXML : public FileScanDo {

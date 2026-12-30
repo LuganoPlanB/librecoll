@@ -64,7 +64,7 @@ QMenu *create(QWidget *me, int opts, std::shared_ptr<DocSequence> source, Rcl::D
     if (isFsTop) {
         // Openable by regular program. Add "open with" entry.
         vector<DesktopDb::AppDef> apps;
-        DesktopDb *ddb = DesktopDb::getDb();
+        DesktopDb *ddb = DesktopDb::getDb(theconfig);
         if (ddb && ddb->appForMime(doc.mimetype, &apps) && !apps.empty()) {
             QMenu *sub = popup->addMenu(QWidget::tr("Open With"));
             if (sub) {
@@ -81,7 +81,7 @@ QMenu *create(QWidget *me, int opts, std::shared_ptr<DocSequence> source, Rcl::D
         // See if there are any desktop files in $RECOLL_CONFDIR/scripts
         // and possibly create a "run script" menu.
         apps.clear();
-        ddb = new DesktopDb(path_cat(theconfig->getConfDir(), "scripts"));
+        ddb = new DesktopDb(theconfig, path_cat(theconfig->getConfDir(), "scripts"));
         if (ddb && ddb->allApps(&apps) && !apps.empty()) {
             QMenu *sub = popup->addMenu(QWidget::tr("Run Script"));
             if (sub) {
@@ -98,15 +98,19 @@ QMenu *create(QWidget *me, int opts, std::shared_ptr<DocSequence> source, Rcl::D
     }
 
     if (doc.isFsFile()) {
-        popup->addAction(QWidget::tr("Copy &File Path"), me, SLOT(menuCopyPath()));
+        popup->addAction(QWidget::tr("Copy File &Path"), me, SLOT(menuCopyPath()));
     }
     popup->addAction(QWidget::tr("Copy &URL"), me, SLOT(menuCopyURL()));
-    popup->addAction(QWidget::tr("Copy File Name"), me, SLOT(menuCopyFN()));
-    popup->addAction(QWidget::tr("Copy Text"), me, SLOT(menuCopyText()));
+    popup->addAction(QWidget::tr("Copy File &Name"), me, SLOT(menuCopyFN()));
+    popup->addAction(QWidget::tr("Copy &Text"), me, SLOT(menuCopyText()));
 
-    if ((opts&showSaveOne) && !(isFsTop))
-        popup->addAction(QWidget::tr("&Write to File"), me, SLOT(menuSaveToFile()));
-
+    if (opts & showSaveOne) {
+        if (isFsTop) {
+            popup->addAction(QWidget::tr("&Copy to File"), me, SLOT(menuSaveToFile()));
+        } else {
+            popup->addAction(QWidget::tr("&Write to File"), me, SLOT(menuSaveToFile()));
+        }
+    }
     if ((opts&showSaveSel))
         popup->addAction(QWidget::tr("Save selection to files"), me, SLOT(menuSaveSelection()));
 

@@ -199,7 +199,7 @@ class PDFExtractor:
         self.attachlist = []
         cf_attach = self.config.getConfParam("pdfattach")
         if cf_attach is None or rclexecm.configparamtrue(cf_attach):
-            self.pdfdetach = rclexecm.which("pdfdetach")
+            self.pdfdetach = rclexecm.which(popplerdir + "pdfdetach")
         if self.pdfdetach:
             self.maybemaketmpdir()
 

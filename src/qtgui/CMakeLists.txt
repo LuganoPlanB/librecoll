@@ -7,6 +7,7 @@ set(qtgui_ui_SOURCES
     crontool.ui
     firstidx.ui
     idxsched.ui
+    portabcreat.ui
     preview.ui
     ptrans.ui
     rclmain.ui
@@ -21,6 +22,7 @@ set(qtgui_ui_SOURCES
     webcache.ui
     widgets/editdialog.ui
     widgets/listdialog.ui
+    widgets/htmldialog.ui
     winschedtool.ui
     )
 
@@ -50,6 +52,8 @@ set(qtgui_SOURCES
     main.cpp
     multisave.cpp
     multisave.h
+    portabcreat.cpp
+    portabcreat.ui
     preview_load.cpp
     preview_load.h
     preview_plaintorich.cpp
@@ -103,6 +107,7 @@ set(qtgui_SOURCES
     webcache.h
     widgets/editdialog.h
     widgets/listdialog.h
+    widgets/htmldialog.h
     widgets/qxtconfirmationmessage.cpp
     widgets/qxtconfirmationmessage.h
     widgets/qxtglobal.h

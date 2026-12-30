@@ -1,6 +1,6 @@
 {
   "name": "recoll-headless-ci",
-  "version-string": "1.43.14",
+  "version-string": "1.46.3",
   "builtin-baseline": "cf9b6f1a47898a888f9e86e346a9adfa68357380",
   "dependencies": [
     "pkgconf",

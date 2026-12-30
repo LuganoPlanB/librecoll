@@ -28,6 +28,7 @@ import subprocess
 import os
 import posixpath
 import platform
+import signal
 
 import rclexecm
 from rclexecm import logmsg as _deb
@@ -47,16 +48,18 @@ def findsoffice():
             sofficecmd = [sofficecmd,]
     else:
         sofficecmd = [rclexecm.which("soffice"),]
-    #_deb(f"sofficecmd {sofficecmd}")
+    _deb(f"sofficecmd {sofficecmd}")
     if not sofficecmd or not sofficecmd[0]:
-        _deb("sofficecmd not found")
+        _deb("sofficecmd not found", 2)
         return None
     if not os.path.isfile(sofficecmd[0]):
-        _deb(f"sofficecmd {sofficecmd[0]} is not a file")
+        _deb(f"sofficecmd {sofficecmd[0]} is not a file", 2)
         return None
-    #_deb(f"sofficecmd {sofficecmd}")
+    _deb(f"sofficecmd {sofficecmd}")
     return sofficecmd
 
+def termhandler(sig, stk):
+    sys.exit(1)
 
 def _path2fileurl(path):
     if _platsys == "Windows":
@@ -72,14 +75,25 @@ def _path2fileurl(path):
 
 class SofficeRunner(object):
     def __init__(self, sofficecmd):
+        signal.signal(signal.SIGTERM, termhandler)
         self.tmpdir = rclexecm.SafeTmpDir("rclrsoff")
         # We use a separate soffice configuration to avoid polluting the normal user one. 
         # This is also necessary because simultaneous execs by multithreaded recoll *must*
         # use separate install directories, else errors happen.
-        sofficeconfig = _path2fileurl(posixpath.join(self.tmpdir.getpath(), "soffice-profile"))
-        self.cmdbase = sofficecmd + ["--norestore", "--safe-mode", "--headless",
-                                     f"-env:UserInstallation={sofficeconfig}",
-                                     "--convert-to", "html", "--outdir"]
+        # Windows (2026-10): can't get this to work, tried all syntaxes for UserInstallation. The
+        # correct one is supposedly, e.g., -env:UserInstallation=file:///c:/temp/somedir
+        # but I get "corrupted bootstrap.ini" probably during USERINS. expansion in there.
+        # The Windows indexer is single-threaded, so we could possibly avoid the option. However
+        # I also get popups about waiting a printer connection. What a mess.
+        # Use --safe-mode on Windows instead.
+        if _platsys == "Windows":
+            self.cmdbase = sofficecmd + ["--norestore", "--headless", "--safe-mode",
+                                         "--convert-to", "html", "--outdir"]
+        else:
+            sofficeconfig = _path2fileurl(posixpath.join(self.tmpdir.getpath(), "soffice-profile"))
+            self.cmdbase = sofficecmd + ["--norestore", "--headless",
+                                         f"-env:UserInstallation={sofficeconfig}",
+                                         "--convert-to", "html", "--outdir"]
 
     def runsoffice(self, inpath):
         if isinstance(inpath, bytes):
@@ -87,18 +101,24 @@ class SofficeRunner(object):
         self.tmpdir.vacuumdir()
         cmd = self.cmdbase + [self.tmpdir.getpath(), inpath]
         try:
-            subprocess.check_call(cmd, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            nenv = os.environ.copy()
+            if _platsys == "Windows":
+                nenv["TMP"] = self.tmpdir.getpath()
+                nenv["TEMP"] = self.tmpdir.getpath()
+            else:
+                nenv["TMPDIR"] = self.tmpdir.getpath()
+            subprocess.check_call(cmd, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  env=nenv)
             infn = os.path.basename(inpath)
             inbase = os.path.splitext(infn)[0]
             htmlfn = os.path.join(self.tmpdir.getpath(), inbase) + ".html"
             if not os.path.exists(htmlfn):
-                _deb("rclrunsoffice: HTML file not found after running command")
+                _deb("rclrunsoffice: HTML file not found after running command", loglevel=2)
                 return ""
-            return open(htmlfn).read()
+            return (0, open(htmlfn).read())
         except Exception as ex:
-            rclexecm.logmsg(f"soffice failed: {ex}")
-            return ""
-
+            _deb(f"soffice cmd failed [{cmd}]: {ex}", loglevel=2)
+            return (1, "")
 
 if __name__ == "__main__":
     sofficecmd = findsoffice()
@@ -106,5 +126,6 @@ if __name__ == "__main__":
         print("RECFILTERROR HELPERNOTFOUND soffice")
         sys.exit(1)
     runner = SofficeRunner(sofficecmd)
-    txt = runner.runsoffice(sys.argv[1])
+    status,txt = runner.runsoffice(sys.argv[1])
     sys.stdout.buffer.write(txt.encode('utf-8'))
+    sys.exit(status)

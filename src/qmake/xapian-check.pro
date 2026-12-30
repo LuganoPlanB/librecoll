@@ -20,14 +20,14 @@ windows {
   DEFINES += __WIN32__
   DEFINES += UNICODE
   contains(QMAKE_CC, cl){
-    QCBUILDLOC = Desktop_Qt_6_8_2_MSVC2022_64bit
+    QCBUILDLOC = Desktop_Qt_6_8_3_MSVC2022_64bit
     DEFINES += USING_STATIC_LIBICONV
     INCLUDEPATH += \
       ../../../recolldeps/msvc/zlib-1.2.11/ \
       ../../../recolldeps/msvc/wlibiconv/include
     LIBS += \
       $$PWD/build/libxapian/$$QCBUILDLOC-Release/release/libxapian.lib \
-      $$RECOLLDEPS/wlibiconv/build/$$QCBUILDLOC-Release/release/iconv.lib \
+      $$RECOLLDEPS/wlibiconv/build/libiconv/$$QCBUILDLOC-Release/release/iconv.lib \
       $$RECOLLDEPS/zlib-1.2.11/zdll.lib \
       -lrpcrt4 -lws2_32 -luser32 -lshell32 -lshlwapi -lpsapi -lkernel32
    }

@@ -124,6 +124,12 @@ void RclMain::openWith(Rcl::Doc doc, string cmdspec)
 {
     LOGDEB("RclMain::openWith: " << cmdspec << "\n");
 
+    // On Linux or for a local script the string will have replaceable
+    // parts to insert file name etc. For a global Windows app
+    // obtained through the shell, we just have the command, append
+    // the file name and hope for the best.
+    bool isforsubstitute = cmdspec.find('%') != std::string::npos;
+
     // Split the command line
     vector<string> lcmd;
     if (!stringToStrings(cmdspec, lcmd)) {
@@ -133,25 +139,31 @@ void RclMain::openWith(Rcl::Doc doc, string cmdspec)
         return;
     }
 
-    // Look for the command to execute in the exec path and the filters 
-    // directory
+    // Look for the command to execute in the exec path and the filters directory
     string execname = lcmd.front();
     lcmd.erase(lcmd.begin());
     string url = doc.url;
     string fn = fileurltolocalpath(doc.url);
-
-    // Try to keep the letters used more or less consistent with the reslist paragraph format.
-    map<string, string> subs;
 #ifdef _WIN32
     path_backslashize(fn);
 #endif
-    subs["F"] = fn;
-    subs["f"] = fn;
-    // Our file:// URLs are actually raw paths. Others should be proper URLs. Only encode file://..
-    subs["U"] = beginswith(url, cstr_fileu) ? path_pcencode(url) : url;
-    subs["u"] = url;
 
-    execViewer(subs, true, execname, lcmd, cmdspec, doc);
+    if (isforsubstitute) {
+        // Try to keep the letters used more or less consistent with the reslist paragraph format.
+        map<string, string> subs;
+        subs["F"] = fn;
+        subs["f"] = fn;
+        // Our file:// URLs are actually raw paths. Others should be
+        // proper URLs. Only encode file://..
+        subs["U"] = beginswith(url, cstr_fileu) ? path_pcencode(url) : url;
+        subs["u"] = url;
+        execViewer(subs, true, execname, lcmd, cmdspec, doc);
+    } else {
+        lcmd.push_back(fn);
+        ExecCmd *ecmd = new ExecCmd(ExecCmd::EXF_SHOWWINDOW);
+        m_viewers.push_back(ecmd);
+        ecmd->startExec(execname, lcmd, false, false);
+    }
 }
 
 static bool pagenumNeeded(const std::string& cmd)
@@ -468,9 +480,9 @@ void RclMain::startNativeViewer(Rcl::Doc doc, int pagenum, QString qterm, int li
                "<br/>them to a permanent location."),
             tr("Do not show this warning next time (use GUI preferences to restore)."));
         confirm.setOverrideSettingsKey("/Recoll/prefs/showTempFileWarning");
+        confirm.setOverrideSettings(g_settings);
         confirm.exec();
-        QSettings settings;
-        prefs.showTempFileWarning = settings.value("/Recoll/prefs/showTempFileWarning").toInt();
+        prefs.showTempFileWarning = g_settings->value("/Recoll/prefs/showTempFileWarning").toInt();
     }
 
     // If we are not called with a page number and/or term (which would happen for a call from the
@@ -605,7 +617,15 @@ void RclMain::execViewer(
 
 void RclMain::startManual(const string& index)
 {
-    string docdir = path_cat(theconfig->getDatadir(), "doc");
+    std::string docdir = path_cat(theconfig->getDatadir(), "doc");
+
+    for (const auto& lang : uiLanguages()) {
+        std::string tdir = path_cat(docdir, lang);
+        if (path_isdir(tdir)) {
+            docdir = tdir;
+            break;
+        }
+    }
 
     // The single page user manual is nicer if we have an index. Else
     // the webhelp one is nicer if it is present

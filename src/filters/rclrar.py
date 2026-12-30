@@ -20,6 +20,7 @@
 
 import sys
 import os
+import posixpath
 
 import rclexecm
 from archivextract import ArchiveExtractor
@@ -113,6 +114,8 @@ class RarExtractor(ArchiveExtractor):
         iseof = rclexecm.RclExecM.noteof
         if self.currentindex >= len(self.rar.namelist()) - 1:
             iseof = rclexecm.RclExecM.eofnext
+        filename = posixpath.basename(ipath)
+        self.em.setfield("filename", filename)
         return (ok, docdata, rclexecm.makebytes(ipath), iseof)
 
     def closefile(self):
@@ -138,14 +141,15 @@ class RarExtractor(ArchiveExtractor):
                 # binary. Circumvented by passing the open file
                 f = open(filename, "rb")
                 self.rar = RarFile(f)
+            self.namelistlen = len(self.rar.infolist())
             return True
         except Exception as err:
             self.em.rclog("RarFile: %s" % err)
             return False
 
-    def namelist(self):
-        return self.rar.namelist()
-
+    def getname(self, index):
+        return self.rar.infolist()[index].filename 
+    
     # getipath from ArchiveExtractor
     # getnext from ArchiveExtractor
 

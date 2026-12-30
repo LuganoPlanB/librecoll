@@ -24,9 +24,9 @@
 #include <magic.h>
 #include <mutex>
 static std::mutex magiclock;
-#else
-#include "execmd.h"
 #endif
+
+#include "execmd.h"
 
 #include "log.h"
 #include "rclconfig.h"
@@ -35,28 +35,38 @@ static std::mutex magiclock;
 #include "pxattr.h"
 #include "rclutil.h"
 
+#ifndef FILE_PROG
+/* if ENABLE_LIBMAGIC is set, this is normally used only after a libmagic error (exceptional
+ * fallback). The default value is set in meson_options but not by the cmake stuff, so define it
+ * here if needed. */
+#define FILE_PROG "/usr/bin/file"
+#endif
+
 // Some document types have losely defined MIME types, about which xdg-mime, file, and libmagic may
 // differ. Map them to our own choice.
 static std::map<std::string, std::string> mimealiases{
     {"text/xml", "application/xml"}, // libmagic wrong. We right: rfc7303
 };
 
-// Identification of file from contents. This is called for files with unrecognized extensions.
+// Identification of file from contents. This is called for files with
+// unrecognized extensions.
 //
-// The system 'file' utility does not always work for us. For example it will mistake mail folders
-// for simple text files if there is no 'Received' header, which would be the case, for example in
-// a 'Sent' folder. Also "file -i" does not exist on all systems, and is quite costly to execute.
+// The system 'file' utility (or libmagic) does not always work for us. For
+// example it will mistake mail folders for simple text files if there is no
+// 'Received' header, which would be the case, for example in a 'Sent' folder.
+// Also "file -i" does not exist on all systems, and is quite costly to execute.
 //
-// So we first call the internal file identifier, which currently only knows about mail, but in
-// which we can possibly add the more current/interesting file types in the future (note 10 years
-// later: never happened).
+// So we first call the internal file identifier, which currently only knows
+// about mail, but in which we can possibly add the more current/interesting
+// file types in the future (note 10 years later: never happened).
 //
-// As a last resort we either call into libmagic or execute 'file' or its configured replacement
-// (except if forbidden by config)
+// As a last resort we either call into libmagic or execute 'file' or its
+// configured replacement (except if forbidden by config)
+//
 static std::string mimetypefromdata(
     RclConfig *cfg, const std::string &fn, bool usfc, const std::string& data)
 {
-    LOGDEB1("mimetypefromdata: fn [" << fn << "]\n");
+    LOGDEB1("mimetypefromdata: usfc " << usfc << " fn [" << fn << "]\n");
 
     // First try the internal identifying routine. Can use file access or memory data. Only checks
     // for email data, for which libmagic is not that good.
@@ -74,8 +84,10 @@ static std::string mimetypefromdata(
         return std::string();
     }
 
+    // Look at document data. This can be done with libmagic or with a configured command.
+    bool datalookupdone{false};
 #ifdef ENABLE_LIBMAGIC
-    PRETEND_USE(cfg);
+
     // We now use a cached descriptor and global locking around libmagic. The lock is because
     // libmagic is not as thread-safe as it's rumoured to be (crashes on Mac ARM, see issue
     // 340). The caching is because we get better performance this way. We don't bother about ever
@@ -83,7 +95,10 @@ static std::string mimetypefromdata(
     // only mystery is why the original Linux code did not crash. We could treat
     // RECOLL_AS_MAC_BUNDLE like _WIN32, but the current version was well tested on Mac ARM (not by
     // me), so let's keep it safe, and magic_load() is only called once anyway.
-    {
+    bool disablemagic = false;
+    cfg->getConfParam("disablelibmagic", &disablemagic);
+    
+    if (!disablemagic) {
         std::unique_lock<std::mutex> lck(magiclock);
         static magic_t mgtoken;
         if (mgtoken == NULL) {
@@ -95,78 +110,109 @@ static std::string mimetypefromdata(
             int ret = magic_load(mgtoken, nullptr);
 #endif
             if (ret != 0) {
+                LOGINF("mimetypefromdata: magic_load failed\n");
                 magic_close(mgtoken);
                 mgtoken = NULL;
             }
         }
         if (mgtoken) {
+            const char *cp;
             if (data.empty()) {
-                mime = magic_file(mgtoken, fn.c_str());
+                cp = magic_file(mgtoken, fn.c_str());
             } else {
-                mime = magic_buffer(mgtoken, data.c_str(), data.size());
-            }                
+                cp = magic_buffer(mgtoken, data.c_str(), data.size());
+            }
+            if (nullptr == cp) {
+                cp = magic_error(mgtoken);
+                if (nullptr != cp) {
+                    LOGERR("mimetype: magic_xxx failed with message: " << cp << "\n");
+                } else {
+                    LOGERR("mimetype: magic_xxx failed with no message\n");
+                }
+            } else {
+                // In case of external error (like not such file or directory), libmagic returns
+                // an error message (e.g. no such file or directory) instead of a MIME type.
+                // So we need to check for a valid MIME type as type/subtype
+                mime = cp;
+                if (mime.find(' ') == std::string::npos) {
+                    std::vector<std::string> v;
+                    stringToTokens(mime, v, "/");
+                    if (v.size() == 2) {
+                        LOGDEB1("mimetype: GOT MIME [" << mime << "] from magic_xxx\n");
+                        datalookupdone = true;
+                    }
+                }
+                if (!datalookupdone) {
+                    LOGERR("magic_file returned bad mime type [" << mime << "]\n");
+                    mime.clear();
+                }
+            }
         }
     }
 
-#else /* Not using libmagic, use command -> */
+#endif /* libmagic compile-time enabled */
 
-    // 'file' fallback if the configured command (default: xdg-mime) is not found
-    static const vector<string> tradfilecmd = {{FILE_PROG}, {"--mime-type"}};
+#ifndef _WIN32
+    // We never use a command for this on Windows, FILE_PROG is undefined.
+    // ENABLE_LIBMAGIC is normally set in autoconfig-win.h
+    if (!datalookupdone) {
+        // 'file' fallback if the configured command (default: xdg-mime) is not found
+        static const std::vector<std::string> tradfilecmd = {{FILE_PROG}, {"--mime-type"}};
 
-    vector<string> cmd;
-    string scommand;
-    if (cfg->getConfParam("systemfilecommand", scommand)) {
-        LOGDEB2("mimetype: syscmd from config: " << scommand << "\n");
-        stringToStrings(scommand, cmd);
-        string exe;
-        if (cmd.empty()) {
-            cmd = tradfilecmd;
-        } else if (!ExecCmd::which(cmd[0], exe)) {
-            cmd = tradfilecmd;
+        std::vector<std::string> cmd;
+        std::string scommand;
+        if (cfg->getConfParam("systemfilecommand", scommand)) {
+            LOGDEB2("mimetype: syscmd from config: " << scommand << "\n");
+            stringToStrings(scommand, cmd);
+            std::string exe;
+            if (cmd.empty()) {
+                cmd = tradfilecmd;
+            } else if (!ExecCmd::which(cmd[0], exe)) {
+                cmd = tradfilecmd;
+            } else {
+                cmd[0] = exe;
+            }
+            cmd.push_back(fn);
         } else {
-            cmd[0] = exe;
+            LOGDEB("systemfilecommand not found, using " << stringsToString(tradfilecmd) << "\n");
+            cmd = tradfilecmd;
         }
-        cmd.push_back(fn);
-    } else {
-        LOGDEB("systemfilecommand not found, using " << stringsToString(tradfilecmd) << "\n");
-        cmd = tradfilecmd;
-    }
 
-    string result;
-    LOGDEB2("mimetype: executing: [" << stringsToString(cmd) << "]\n");
-    if (!ExecCmd::backtick(cmd, result)) {
-        LOGERR("mimetypefromdata: exec " << stringsToString(cmd) << " failed\n");
-        return string();
-    }
-    trimstring(result, " \t\n\r");
-    LOGDEB2("mimetype: systemfilecommand output [" << result << "]\n");
+        std::string result;
+        LOGDEB2("mimetype: executing: [" << stringsToString(cmd) << "]\n");
+        if (!ExecCmd::backtick(cmd, result)) {
+            LOGERR("mimetypefromdata: exec " << stringsToString(cmd) << " failed\n");
+            return std::string();
+        }
+        trimstring(result, " \t\n\r");
+        LOGDEB2("mimetype: systemfilecommand output [" << result << "]\n");
     
-    // The normal output from "file -i" looks like the following:
-    //   thefilename.xxx: text/plain; charset=us-ascii
-    // Sometimes the semi-colon is missing like in:
-    //     mimetype.cpp: text/x-c charset=us-ascii
-    // And sometimes we only get the mime type. This apparently happens
-    // when 'file' believes that the file name is binary
-    // xdg-mime only outputs the MIME type.
+        // The normal output from "file -i" looks like the following:
+        //   thefilename.xxx: text/plain; charset=us-ascii
+        // Sometimes the semi-colon is missing like in:
+        //     mimetype.cpp: text/x-c charset=us-ascii
+        // And sometimes we only get the mime type. This apparently happens
+        // when 'file' believes that the file name is binary
+        // xdg-mime only outputs the MIME type.
 
-    // If there is no colon and there is a slash, this is hopefully the MIME type
-    if (result.find(":") == string::npos && result.find("/") != string::npos) {
-        return result;
+        // If there is no colon and there is a slash, this is hopefully the MIME type
+        if (result.find(":") == std::string::npos && result.find("/") != std::string::npos) {
+            return result;
+        }
+
+        // Else the result should begin with the file name. Get rid of it:
+        if (result.find(fn) != 0) {
+            // Garbage "file" output. Maybe the result of a charset conversion attempt?
+            LOGERR("mimetype: can't interpret output from [" <<
+                   stringsToString(cmd) << "] : [" << result << "]\n");
+            return std::string();
+        }
+        result = result.substr(fn.size());
+
+        // Now should look like ": text/plain; charset=us-ascii".
+        mime = growmimearoundslash(mime);
     }
-
-    // Else the result should begin with the file name. Get rid of it:
-    if (result.find(fn) != 0) {
-        // Garbage "file" output. Maybe the result of a charset conversion attempt?
-        LOGERR("mimetype: can't interpret output from [" <<
-               stringsToString(cmd) << "] : [" << result << "]\n");
-        return string();
-    }
-    result = result.substr(fn.size());
-
-    // Now should look like ": text/plain; charset=us-ascii".
-    mime = growmimearoundslash(mime);
-
-#endif // Not libmagic
+#endif // !_WIN32
 
     auto it = mimealiases.find(mime);
     if (it != mimealiases.end())
