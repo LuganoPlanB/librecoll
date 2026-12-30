@@ -38,10 +38,16 @@ import rclexecm
 import rclconfig
 
 _mswindows = sys.platform == "win32"
-if _mswindows:
-    popplerdir = "poppler/Library/bin/"
-else:
-    popplerdir = ""
+
+
+def poppler_tool(name):
+    if _mswindows:
+        # The bundled tools share a private DLL directory. Use an explicit
+        # path and suffix so a clean profile needs neither PATH nor PATHEXT.
+        name = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "poppler", "Library", "bin", name + ".exe"
+        )
+    return rclexecm.which(name)
 
 # Test access to the poppler-glib python3 bindings ? This allows
 # extracting text from annotations.
@@ -162,7 +168,7 @@ class PDFExtractor:
         self.confdir = self.config.getConfDir()
 
         # Avoid picking up a default version on Windows, we want ours
-        self.pdftotext = rclexecm.which(popplerdir + "pdftotext")
+        self.pdftotext = poppler_tool("pdftotext")
         if not self.pdftotext:
             # No need for anything else. openfile() will return an error at once
             return
@@ -175,7 +181,7 @@ class PDFExtractor:
             self.needescape = True
 
         # pdfinfo may be used to extract XML metadata and custom PDF properties
-        self.pdfinfo = rclexecm.which(popplerdir + "pdfinfo")
+        self.pdfinfo = poppler_tool("pdfinfo")
         if self.pdfinfo:
             self.pdfinfoversion = self._popplerutilversion(self.pdfinfo)
             # The user can set a list of meta tags to be extracted from the XMP metadata
@@ -189,7 +195,7 @@ class PDFExtractor:
         # Extracting the outline / bookmarks needs still another poppler command...
         self.dooutline = self.config.getConfParam("pdfoutline")
         if self.dooutline:
-            self.pdftohtml = rclexecm.which(popplerdir + "pdftohtml")
+            self.pdftohtml = poppler_tool("pdftohtml")
             if not self.pdftohtml:
                 self.dooutline = False
 
@@ -199,7 +205,7 @@ class PDFExtractor:
         self.attachlist = []
         cf_attach = self.config.getConfParam("pdfattach")
         if cf_attach is None or rclexecm.configparamtrue(cf_attach):
-            self.pdfdetach = rclexecm.which(popplerdir + "pdfdetach")
+            self.pdfdetach = poppler_tool("pdfdetach")
         if self.pdfdetach:
             self.maybemaketmpdir()
 

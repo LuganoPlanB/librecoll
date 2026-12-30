@@ -21,8 +21,6 @@
 import rclexecm
 import rclexec1
 import re
-import sys
-import os
 
 
 # Processing the output from unrtf
@@ -55,9 +53,10 @@ class RTFProcessData:
 
 
 class RTFFilter:
-    def __init__(self, em):
+    def __init__(self, em, command):
         self.em = em
         self.ntry = 0
+        self.command = command
 
     def reset(self):
         self.ntry = 0
@@ -66,18 +65,13 @@ class RTFFilter:
         if self.ntry:
             return ([], None)
         self.ntry = 1
-        cmd = rclexecm.which("unrtf")
-        if cmd:
-            return ([cmd, "--nopict", "--html"], RTFProcessData(self.em))
-        else:
-            return ([], None)
+        return ([*self.command, "--nopict", "--html"], RTFProcessData(self.em))
 
 
 if __name__ == "__main__":
-    if not rclexecm.which("unrtf"):
-        print("RECFILTERROR HELPERNOTFOUND unrtf")
-        sys.exit(1)
+    unrtf, resources = rclexecm.require_document_tool("unrtf", "html.conf", "SYMBOL.charmap")
+    command = [unrtf, "-P", resources] if resources else [unrtf]
     proto = rclexecm.RclExecM()
-    filter = RTFFilter(proto)
+    filter = RTFFilter(proto, command)
     extract = rclexec1.Executor(proto, filter)
     rclexecm.main(proto, extract)

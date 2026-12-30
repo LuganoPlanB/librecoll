@@ -45,6 +45,8 @@ application/vnd.openxmlformats-officedocument.spreadsheetml.sheet = \
 
 application/x-ipynb+json = execm rclipynb.py
 application/vnd.wordperfect = exec wpd/wpd2html;mimetype=text/html
+text/rtf = execm rclrtf.py;mimetype=text/html
+application/rtf = execm rclrtf.py;mimetype=text/html
 
 # Image types use the packed rclimg Perl program. Use rclimgp.py instead for image OCR
 image/avif = execm rclimg.exe

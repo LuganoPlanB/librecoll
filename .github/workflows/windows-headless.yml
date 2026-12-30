@@ -140,6 +140,13 @@ jobs:
         working-directory: src
         run: meson compile -C build-headless
 
+      - name: Acquire pinned PDF and document dependencies
+        shell: pwsh
+        run: |
+          python packaging/windows/pdf_inputs.py --arch "${{ matrix.arch }}" --output (Join-Path $env:RUNNER_TEMP "recoll-pdf")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/windows/document_inputs.py --arch "${{ matrix.arch }}" --output (Join-Path $env:RUNNER_TEMP "recoll-documents")
+
       - name: Package binaries and standalone runtime
         shell: pwsh
         run: |
@@ -153,10 +160,13 @@ jobs:
             throw "Expected one native MSVC redistributable CRT directory under $redist"
           }
           $llvm = (Get-Command llvm-readobj.exe -CommandType Application).Source
+          $tar = Join-Path $env:SystemRoot "System32\tar.exe"
 
           python packaging/windows/stage_runtime.py `
             --source . --build src/build-headless --installed $installed --crt $crt[0].FullName `
-            --embedded $embedded --output $dist --arch "${{ matrix.arch }}" --readobj $llvm
+            --embedded $embedded --pdf-inputs (Join-Path $env:RUNNER_TEMP "recoll-pdf") `
+            --doc-inputs (Join-Path $env:RUNNER_TEMP "recoll-documents") `
+            --output $dist --arch "${{ matrix.arch }}" --readobj $llvm --tar $tar
 
       - name: Check packaged help and import during build
         shell: pwsh
@@ -164,6 +174,8 @@ jobs:
           $dist = Resolve-Path "src/dist/recoll-headless-${{ matrix.arch }}"
           python -IB packaging/windows/runtime_probe.py --build-check --arch "${{ matrix.arch }}" `
             --package $dist --report (Join-Path $env:RUNNER_TEMP "recoll-runtime-build-check.json")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $dist "Share\filters\python\python.exe") -IB -c "from lxml import etree; import yaml; print(etree.LXML_VERSION, yaml.__version__)"
 
       - name: Create release archive
         shell: pwsh

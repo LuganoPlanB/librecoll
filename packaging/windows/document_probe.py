@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,8 @@ if sys.flags.isolated and __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bounded_process import run_bounded
-from document_fixtures import DOCUMENTS, DOCX, EPUB, TEXT, generate_documents
+from document_fixtures import DOC, DOCUMENTS, DOCX, EPUB, RTF, TEXT, generate_documents
+from document_inputs import DOCUMENT_TOOLS
 from offline_fixtures import query_hits
 from pristine_probe import INDEX, MACHINES, QUERY, isolated_profile, require_native_environment
 from runtime_probe import validate_offline_relocations
@@ -29,7 +31,10 @@ CASE_IDS = (
     "defaults.index", *(f"defaults.{entry.id}" for entry in DOCUMENTS),
     "explicit.index", *(f"explicit.{entry.id}" for entry in EPUB),
     "missing.index", "missing.text", "missing.docx",
+    "missing-maps.index", "missing-maps.text", "missing-maps.doc", "missing-maps.rtf",
 )
+MISSING_MAPS = (("antiword", "UTF-8.txt"), ("unrtf", "SYMBOL.charmap"))
+INCOMPLETE_BUNDLE = "移設 incomplete bundle"
 
 
 def run_documents(package, root, checks, label, timeout):
@@ -61,21 +66,30 @@ def run_documents(package, root, checks, label, timeout):
         checks.append(check)
         return check["status"] == "pass"
 
-    def index(mode, profile, work, env, missing=False):
+    def index(mode, profile, work, env, *, active_package=package):
         def validate(result, check):
-            if missing:
+            if mode == "missing":
                 output = check["stderr"] + check["stdout"]
                 if result.returncode not in (0, 1) or not re.search(
                     rf"MimeHandlerXslt: file_scan error for: [^\r\n]*{re.escape(MISSING_STYLESHEET)}",
                     output,
                 ):
                     raise ValueError("expected the missing stylesheet diagnostic from the XSLT handler")
+            elif mode == "missing-maps":
+                output = check["stderr"] + check["stdout"]
+                if result.returncode not in (0, 1):
+                    raise ValueError("unexpected indexing exit for missing document maps")
+                for tool, filename in MISSING_MAPS:
+                    if not re.search(
+                        rf"RECFILTERROR HELPERNOTFOUND {tool}: [^\r\n]*{re.escape(filename)}", output,
+                    ):
+                        raise ValueError(f"expected a missing {tool} map diagnostic naming {filename}")
             elif result.returncode:
                 raise ValueError("indexing failed")
 
-        return invoke(f"{mode}.index", [package / INDEX, "-c", profile], work, env, validate)
+        return invoke(f"{mode}.index", [active_package / INDEX, "-c", profile], work, env, validate)
 
-    def query(mode, profile, documents, work, env, fixture, *, member=None, missing=False):
+    def query(mode, profile, documents, work, env, fixture, *, member=None, missing=False, active_package=package):
         path = (documents / fixture.filename).as_posix().lstrip("/").casefold()
         expected = [] if missing else [(path, fixture.member if member is None else member)]
 
@@ -89,7 +103,7 @@ def run_documents(package, root, checks, label, timeout):
 
         invoke(
             f"{mode}.{fixture.id}",
-            [package / QUERY, "-c", profile, "-E", "-n", "0", "-F", "url ipath", "-N", fixture.token],
+            [active_package / QUERY, "-c", profile, "-E", "-n", "0", "-F", "url ipath", "-N", fixture.token],
             work, env, validate,
         )
 
@@ -121,9 +135,30 @@ def run_documents(package, root, checks, label, timeout):
     )
     with (missing_profile / "recoll.conf").open("a", encoding="utf-8") as config:
         config.write("idxloglevel = 4\nidxlogfilename = stderr\n")
-    if index("missing", missing_profile, work, env, missing=True):
+    if index("missing", missing_profile, work, env):
         query("missing", missing_profile, missing_docs, work, env, TEXT)
         query("missing", missing_profile, missing_docs, work, env, DOCX, missing=True)
+
+    incomplete = root / INCOMPLETE_BUNDLE
+    shutil.copytree(package, incomplete)
+    for tool, filename in MISSING_MAPS:
+        resource = incomplete / DOCUMENT_TOOLS / "share" / tool / filename
+        resource.parent.chmod(resource.parent.stat().st_mode | stat.S_IWUSR)
+        resource.chmod(resource.stat().st_mode | stat.S_IWUSR)
+        resource.unlink()
+    map_root = root / "missing-maps"
+    map_root.mkdir()
+    profile, map_docs, work, env = isolated_profile(map_root, incomplete)
+    for fixture in (TEXT, DOC, RTF):
+        shutil.copyfile(documents / fixture.filename, map_docs / fixture.filename)
+    with (profile / "recoll.conf").open("a", encoding="utf-8") as config:
+        config.write("idxloglevel = 4\nidxlogfilename = stderr\n")
+    if index("missing-maps", profile, work, env, active_package=incomplete):
+        for fixture in (TEXT, DOC, RTF):
+            query(
+                "missing-maps", profile, map_docs, work, env, fixture,
+                missing=fixture != TEXT, active_package=incomplete,
+            )
     return hashes
 
 

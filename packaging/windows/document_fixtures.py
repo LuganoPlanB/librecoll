@@ -1,10 +1,13 @@
 """Generate deterministic, content-only fixtures for the core document handlers."""
 
+import base64
 from email.message import EmailMessage
 from email.policy import SMTP
 from io import BytesIO
+from pathlib import Path
 import struct
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+import zlib
 
 from offline_fixtures import Fixture
 
@@ -16,6 +19,7 @@ ATTACHMENT = Fixture("eml.attachment", MAIL.filename, "attachedteasel", "0")
 NESTED_ATTACHMENT = Fixture("eml.nested", MAIL.filename, "nestedallium", "1:inner/entry.html")
 DOCX = Fixture("docx", "letter.docx", "wordtamarind")
 XLSX = Fixture("xlsx", "sheet.xlsx", "sheetheuchera")
+XLSX_TITLE = Fixture("xlsx.title", XLSX.filename, "title:sheetmetaplover")
 PPTX = Fixture("pptx", "slides.pptx", "slideasterism")
 ODT = Fixture("odt", "notes.odt", "odtmoonwort")
 EPUB = (
@@ -24,7 +28,19 @@ EPUB = (
 )
 XLS = Fixture("xls", "legacy.xls", "biffnightjar")
 PPT = Fixture("ppt", "legacy.ppt", "pptlichen")
-DOCUMENTS = (TEXT, HTML, MAIL, ATTACHMENT, NESTED_ATTACHMENT, DOCX, XLSX, PPTX, ODT, *EPUB, XLS, PPT)
+DOC = Fixture("doc", "legacy café.doc", "docbodytern")
+DOC_ACCENT = Fixture("doc.accent", DOC.filename, "caféplume")
+RTF = Fixture("rtf", "rich café.rtf", "rtfbodyquince")
+RTF_ACCENT = Fixture("rtf.accent", RTF.filename, "cafépervenche")
+RTF_TITLE = Fixture("rtf.title", RTF.filename, "title:rtfmetafinch")
+ICS_EVENT = Fixture("ics.event", "calendar.ics", "calendartanager", "0")
+ICS_TODO = Fixture("ics.todo", ICS_EVENT.filename, "calendarsedge", "1")
+MARKDOWN = Fixture("markdown", "2024-01-01 notebook.md", "markdownbodykelp")
+MARKDOWN_TAG = Fixture("markdown.tag", MARKDOWN.filename, "keywords:markdownmetacoral")
+DOCUMENTS = (
+    TEXT, HTML, MAIL, ATTACHMENT, NESTED_ATTACHMENT, DOCX, XLSX, XLSX_TITLE, PPTX, ODT, *EPUB, XLS, PPT,
+    DOC, DOC_ACCENT, RTF, RTF_ACCENT, RTF_TITLE, ICS_EVENT, ICS_TODO, MARKDOWN, MARKDOWN_TAG,
+)
 
 CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
 RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -46,7 +62,7 @@ def write_archive(output, entries):
             archive.writestr(entry, body, compress_type=0 if name in {"mimetype", "docProps/core.xml"} else ZIP_DEFLATED)
 
 
-def office_archive(output, document, kind, entries, types, *, core_padding=0):
+def office_archive(output, document, kind, entries, types, *, core_padding=0, core_title=""):
     # A stored core property keeps the XLSX above the Unix size threshold,
     # where only the Windows defaults continue using the internal stylesheet.
     prefix = "application/vnd.openxmlformats-officedocument."
@@ -66,7 +82,8 @@ def office_archive(output, document, kind, entries, types, *, core_padding=0):
         f'<Relationship Id="main" Type="{OFFICE_REL}/officeDocument" Target="{document}"/>'
         f'<Relationship Id="props" Type="{RELATIONSHIPS}/metadata/core-properties" Target="docProps/core.xml"/>'
         '</Relationships>',
-        "docProps/core.xml": f'<cp:coreProperties xmlns:cp="{CORE_PROPERTIES}">'
+        "docProps/core.xml": f'<cp:coreProperties xmlns:cp="{CORE_PROPERTIES}" '
+        f'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{core_title}</dc:title>'
         f'<!-- {"p" * core_padding} --></cp:coreProperties>',
         **entries,
     })
@@ -191,7 +208,7 @@ def generate_documents(documents):
     }, {
         "/xl/sharedStrings.xml": "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml",
         "/xl/worksheets/sheet1.xml": "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
-    }, core_padding=3_100_000)
+    }, core_padding=3_100_000, core_title="sheetmetaplover")
 
     office_archive(documents / PPTX.filename, "ppt/presentation.xml", "presentationml.presentation", {
         "ppt/presentation.xml": f'<p:presentation xmlns:p="{PRESENTATION}" xmlns:r="{OFFICE_REL}">'
@@ -218,3 +235,21 @@ def generate_documents(documents):
     epub_archive(documents / EPUB[0].filename)
     (documents / XLS.filename).write_bytes(xls_fixture())
     (documents / PPT.filename).write_bytes(ppt_fixture())
+
+    doc = Path(__file__).with_name("word97.doc.zlib.b64").read_bytes()
+    (documents / DOC.filename).write_bytes(zlib.decompress(base64.b64decode(doc)))
+    (documents / RTF.filename).write_bytes(
+        rb"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}}{\info{\title rtfmetafinch}}"
+        rb"\f0 rtfbodyquince caf\'e9pervenche\par}"
+    )
+    (documents / ICS_EVENT.filename).write_bytes((
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Recoll Fixtures//Calendar//EN\r\n"
+        "BEGIN:VEVENT\r\nUID:fixture-event\r\nDTSTAMP:20240101T000000Z\r\n"
+        f"DTSTART:20240102T000000Z\r\nSUMMARY:{ICS_EVENT.token}\r\nEND:VEVENT\r\n"
+        "BEGIN:VTODO\r\nUID:fixture-todo\r\nDTSTAMP:20240101T000000Z\r\n"
+        f"SUMMARY:{ICS_TODO.token}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+    ).encode("ascii"))
+    (documents / MARKDOWN.filename).write_text(
+        f"---\ntags:\n  - markdownmetacoral\n---\n\n# Notes\n\n{MARKDOWN.token}\n",
+        encoding="utf-8",
+    )
