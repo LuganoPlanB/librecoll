@@ -15,6 +15,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import document_fixtures as fixtures
+from document_inputs import DOCUMENT_TOOLS
 import document_probe as probe
 from stage_runtime import stage_configuration
 
@@ -108,6 +109,39 @@ with patch.object(platform, 'system', return_value='Windows'):
                 self.assertEqual(result.stdout.count(fixture.token.encode()), 1)
         self.assertEqual(list(self.share.rglob("__pycache__")), [])
 
+    def test_missing_document_map_writes_utf8_on_a_cp1252_pipe(self):
+        prefix = self.package / DOCUMENT_TOOLS
+        (prefix / "bin").mkdir(parents=True)
+        code = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import rclexecm
+assert sys.stdout.encoding == "cp1252"
+rclexecm._g_mswindows = True
+rclexecm.require_document_tool(sys.argv[2], *sys.argv[3:])
+"""
+        env = os.environ | {
+            "RECOLL_DATADIR": str(self.share),
+            "RECOLL_CONFDIR": str(self.root),
+            "PYTHONIOENCODING": "cp1252",
+        }
+        for tool, filename in probe.MISSING_MAPS:
+            with self.subTest(tool=tool):
+                (prefix / "bin" / (tool + ".exe")).touch()
+                resources = prefix / "share" / tool
+                resources.mkdir(parents=True)
+                required = [filename]
+                if tool == "unrtf":
+                    (resources / "html.conf").touch()
+                    required.insert(0, "html.conf")
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", code, self.filters, tool, *required],
+                    cwd=self.root, env=env, capture_output=True, timeout=15,
+                )
+                expected = f"RECFILTERROR HELPERNOTFOUND {tool}: {resources / filename}\n".encode("utf-8")
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, expected, result.stderr.decode("utf-8", "replace"))
+
 
 class DocumentReplayTests(unittest.TestCase):
     def test_isolated_main_loads_checked_in_helpers(self):
@@ -116,18 +150,23 @@ class DocumentReplayTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
 
-    def run_controlled(self, *, bad_member=False, missing_diagnostic=False):
+    def run_controlled(self, *, bad_member=False, missing_diagnostic=False, omit_missing_map=None):
         with tempfile.TemporaryDirectory() as directory:
             scratch = Path(directory)
             package = scratch / "移設 bundle"
             commands = []
+            for tool, filename in probe.MISSING_MAPS:
+                resource = package / DOCUMENT_TOOLS / "share" / tool / filename
+                resource.parent.mkdir(parents=True)
+                resource.write_text("controlled map fixture", encoding="ascii")
 
             def execute(argv, *, cwd, env, timeout):
                 name = cwd.parent.name
                 profile = cwd.parent / "profile"
                 self.assertEqual(argv[1:3], ["-c", str(profile)])
-                self.assertEqual(Path(argv[0]).parent, package)
-                self.assertEqual(env["PATH"].split(os.pathsep), [str(package), str(scratch / "system/System32")])
+                active_package = scratch / "probe" / probe.INCOMPLETE_BUNDLE if name == "missing-maps" else package
+                self.assertEqual(Path(argv[0]).parent, active_package)
+                self.assertEqual(env["PATH"].split(os.pathsep), [str(active_package), str(scratch / "system/System32")])
                 self.assertNotIn("RECOLL_DATADIR", env)
                 self.assertNotIn("RECOLL_CONFDIR", env)
                 self.assertEqual(timeout, 17)
@@ -140,10 +179,19 @@ class DocumentReplayTests(unittest.TestCase):
                         self.assertIn(probe.MISSING_STYLESHEET, (profile / "mimeconf").read_text())
                         if not missing_diagnostic:
                             stderr = f"MimeHandlerXslt: file_scan error for: {probe.MISSING_STYLESHEET} : absent".encode()
+                    if name == "missing-maps":
+                        for tool, filename in probe.MISSING_MAPS:
+                            relative = DOCUMENT_TOOLS / "share" / tool / filename
+                            self.assertTrue((package / relative).is_file())
+                            self.assertFalse((active_package / relative).exists())
+                            if tool != omit_missing_map:
+                                stderr += f"RECFILTERROR HELPERNOTFOUND {tool}: {active_package / relative}\n".encode()
                     return subprocess.CompletedProcess(argv, 0, b"", stderr)
                 fixture = next(entry for entry in fixtures.DOCUMENTS if entry.token == argv[-1])
                 header = b"Recoll query: text\n"
                 if name == "missing" and fixture == fixtures.DOCX:
+                    return subprocess.CompletedProcess(argv, 0, header + b"0 results\n", b"")
+                if name == "missing-maps" and fixture in (fixtures.DOC, fixtures.RTF):
                     return subprocess.CompletedProcess(argv, 0, header + b"0 results\n", b"")
                 url = f"file://{(cwd.parent / 'documents' / fixture.filename).as_posix()}"
                 fields = b"url " + base64.b64encode(url.encode("utf-8"))
@@ -164,7 +212,7 @@ class DocumentReplayTests(unittest.TestCase):
         checks, commands, hashes = self.run_controlled()
         self.assertEqual([row["id"] for row in checks], [f"relocation-1.{case}" for case in probe.CASE_IDS])
         self.assertEqual(Counter(row["status"] for row in checks), {"pass": len(probe.CASE_IDS)})
-        self.assertEqual(sum(name == probe.INDEX for _, name in commands), 3)
+        self.assertEqual(sum(name == probe.INDEX for _, name in commands), 4)
         self.assertEqual(set(hashes), {entry.filename for entry in fixtures.DOCUMENTS})
 
     def test_nested_identity_and_missing_stylesheet_diagnostic_are_required(self):
@@ -173,6 +221,14 @@ class DocumentReplayTests(unittest.TestCase):
             "relocation-1.defaults.eml.nested", "relocation-1.missing.index",
         ])
         self.assertNotIn("relocation-1.missing.text", [row["id"] for row in checks])
+
+    def test_missing_map_diagnostics_name_each_converter_and_resource(self):
+        for tool, filename in probe.MISSING_MAPS:
+            with self.subTest(tool=tool):
+                checks, _, _ = self.run_controlled(omit_missing_map=tool)
+                failures = [row for row in checks if row["status"] == "fail"]
+                self.assertEqual([row["id"] for row in failures], ["relocation-1.missing-maps.index"])
+                self.assertIn(filename, failures[0]["error"])
 
 
 if __name__ == "__main__":

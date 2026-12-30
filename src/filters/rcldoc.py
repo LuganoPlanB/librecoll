@@ -102,10 +102,11 @@ class WordPassData:
 
 # MS-Word handler as rclexec1 worker
 class WordFilter:
-    def __init__(self, em, td):
+    def __init__(self, em, td, antiword):
         self.em = em
         self.ntry = 0
         self.execdir = td
+        self.antiword = antiword
         self.rtfprolog = b"{\\rtf1"
         self.docprolog = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
         self.wpdprolog = b"\xffWPC"
@@ -148,9 +149,7 @@ class WordFilter:
         then others depending on mime identification. Do 2 tries at most"""
         if self.ntry == 0:
             self.ntry = 1
-            cmd = rclexecm.which("antiword")
-            if cmd:
-                return ([cmd, "-t", "-i", "1", "-m", "UTF-8"], WordProcessData(self.em))
+            return ([self.antiword, "-t", "-i", "1", "-m", "UTF-8"], WordProcessData(self.em))
         elif self.ntry == 1:
             self.ntry = 2
             # antiword failed. Re-check the MIME type: it happens that .doc files are actually RTF,
@@ -160,10 +159,10 @@ class WordFilter:
             mt = self.mimetype(fn)
             self.em.rclog("rcldoc.py: actual MIME type %s" % mt)
             if mt == "text/plain":
-                return ([sys.executable, os.path.join(self.execdir, "rcltext.py"), "-s"],
+                return ([sys.executable, "-B", os.path.join(self.execdir, "rcltext.py"), "-s"],
                         WordPassData(self.em))
             elif mt == "text/rtf":
-                return ([sys.executable, os.path.join(self.execdir, "rclrtf.py"), "-s"],
+                return ([sys.executable, "-B", os.path.join(self.execdir, "rclrtf.py"), "-s"],
                         WordPassData(self.em))
             elif mt == "application/vnd.wordperfect":
                 cmd = rclexecm.which("wpd2html")
@@ -189,12 +188,10 @@ class WordFilter:
 if __name__ == "__main__":
     # Remember where we execute filters from, in case we need to exec another
     execdir = os.path.dirname(sys.argv[0])
-    # Check that we have antiword. We could fallback to wvWare, but
-    # this is not what the old filter did.
-    if not rclexecm.which("antiword"):
-        print("RECFILTERROR HELPERNOTFOUND antiword")
-        sys.exit(1)
+    antiword, resources = rclexecm.require_document_tool("antiword", "UTF-8.txt")
+    if resources:
+        os.environ["ANTIWORDHOME"] = resources
     proto = rclexecm.RclExecM()
-    filter = WordFilter(proto, execdir)
+    filter = WordFilter(proto, execdir, antiword)
     extract = rclexec1.Executor(proto, filter)
     rclexecm.main(proto, extract)

@@ -1,0 +1,160 @@
+diff --git a/src/filters/rcldoc.py b/src/filters/rcldoc.py
+index 94d3eebed0ab1836ba3961786744e53d83ccb97c..50234500d81ca9c6efa6fbbcc1ca830ce97d8107 100755
+--- a/src/filters/rcldoc.py
++++ b/src/filters/rcldoc.py
+@@ -102,10 +102,11 @@ class WordPassData:
+ 
+ # MS-Word handler as rclexec1 worker
+ class WordFilter:
+-    def __init__(self, em, td):
++    def __init__(self, em, td, antiword):
+         self.em = em
+         self.ntry = 0
+         self.execdir = td
++        self.antiword = antiword
+         self.rtfprolog = b"{\\rtf1"
+         self.docprolog = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+         self.wpdprolog = b"\xffWPC"
+@@ -148,9 +149,7 @@ class WordFilter:
+         then others depending on mime identification. Do 2 tries at most"""
+         if self.ntry == 0:
+             self.ntry = 1
+-            cmd = rclexecm.which("antiword")
+-            if cmd:
+-                return ([cmd, "-t", "-i", "1", "-m", "UTF-8"], WordProcessData(self.em))
++            return ([self.antiword, "-t", "-i", "1", "-m", "UTF-8"], WordProcessData(self.em))
+         elif self.ntry == 1:
+             self.ntry = 2
+             # antiword failed. Re-check the MIME type: it happens that .doc files are actually RTF,
+@@ -160,10 +159,10 @@ class WordFilter:
+             mt = self.mimetype(fn)
+             self.em.rclog("rcldoc.py: actual MIME type %s" % mt)
+             if mt == "text/plain":
+-                return ([sys.executable, os.path.join(self.execdir, "rcltext.py"), "-s"],
++                return ([sys.executable, "-B", os.path.join(self.execdir, "rcltext.py"), "-s"],
+                         WordPassData(self.em))
+             elif mt == "text/rtf":
+-                return ([sys.executable, os.path.join(self.execdir, "rclrtf.py"), "-s"],
++                return ([sys.executable, "-B", os.path.join(self.execdir, "rclrtf.py"), "-s"],
+                         WordPassData(self.em))
+             elif mt == "application/vnd.wordperfect":
+                 cmd = rclexecm.which("wpd2html")
+@@ -189,12 +188,10 @@ class WordFilter:
+ if __name__ == "__main__":
+     # Remember where we execute filters from, in case we need to exec another
+     execdir = os.path.dirname(sys.argv[0])
+-    # Check that we have antiword. We could fallback to wvWare, but
+-    # this is not what the old filter did.
+-    if not rclexecm.which("antiword"):
+-        print("RECFILTERROR HELPERNOTFOUND antiword")
+-        sys.exit(1)
++    antiword, resources = rclexecm.require_document_tool("antiword", "UTF-8.txt")
++    if resources:
++        os.environ["ANTIWORDHOME"] = resources
+     proto = rclexecm.RclExecM()
+-    filter = WordFilter(proto, execdir)
++    filter = WordFilter(proto, execdir, antiword)
+     extract = rclexec1.Executor(proto, filter)
+     rclexecm.main(proto, extract)
+diff --git a/src/filters/rclexecm.py b/src/filters/rclexecm.py
+index 51576adfa1d44134d8c5436b2d79255e877340cb..3d5d81c64f574baced4b4e0f25a79316f4640905 100644
+--- a/src/filters/rclexecm.py
++++ b/src/filters/rclexecm.py
+@@ -22,6 +22,7 @@
+ 
+ import sys
+ import os
++from pathlib import Path
+ import tempfile
+ import shutil
+ import getopt
+@@ -138,6 +139,28 @@ def which(program):
+     return None
+ 
+ 
++def require_document_tool(program, *required_resources):
++    """Resolve the bundled document converter and its required data files."""
++    bundle = Path(__file__).resolve().with_name("document-tools")
++    if _g_mswindows and bundle.is_dir():
++        executable = bundle / "bin" / (program + ".exe")
++        resources = bundle / "share" / program
++        for path in (executable, *(resources / name for name in required_resources)):
++            if not path.is_file():
++                # The filter protocol uses bytes, even on a legacy Windows pipe.
++                message = f"RECFILTERROR HELPERNOTFOUND {program}: {path}\n"
++                sys.stdout.buffer.write(message.encode("utf-8", "backslashreplace"))
++                sys.stdout.buffer.flush()
++                sys.exit(1)
++        return str(executable), str(resources)
++
++    executable = which(program)
++    if executable:
++        return executable, None
++    print(f"RECFILTERROR HELPERNOTFOUND {program}", flush=True)
++    sys.exit(1)
++
++
+ # Execute Python script. cmd is a list with the script name as first elt.
+ def execPythonScript(icmd):
+     import subprocess
+diff --git a/src/filters/rclrtf.py b/src/filters/rclrtf.py
+index f529c9c08e6623b0bee2bd741487744d9c364712..bc93f1b4e66adff435ee790a76fc1aa85c4f69b3 100755
+--- a/src/filters/rclrtf.py
++++ b/src/filters/rclrtf.py
+@@ -21,8 +21,6 @@
+ import rclexecm
+ import rclexec1
+ import re
+-import sys
+-import os
+ 
+ 
+ # Processing the output from unrtf
+@@ -55,9 +53,10 @@ class RTFProcessData:
+ 
+ 
+ class RTFFilter:
+-    def __init__(self, em):
++    def __init__(self, em, command):
+         self.em = em
+         self.ntry = 0
++        self.command = command
+ 
+     def reset(self):
+         self.ntry = 0
+@@ -66,18 +65,13 @@ class RTFFilter:
+         if self.ntry:
+             return ([], None)
+         self.ntry = 1
+-        cmd = rclexecm.which("unrtf")
+-        if cmd:
+-            return ([cmd, "--nopict", "--html"], RTFProcessData(self.em))
+-        else:
+-            return ([], None)
++        return ([*self.command, "--nopict", "--html"], RTFProcessData(self.em))
+ 
+ 
+ if __name__ == "__main__":
+-    if not rclexecm.which("unrtf"):
+-        print("RECFILTERROR HELPERNOTFOUND unrtf")
+-        sys.exit(1)
++    unrtf, resources = rclexecm.require_document_tool("unrtf", "html.conf", "SYMBOL.charmap")
++    command = [unrtf, "-P", resources] if resources else [unrtf]
+     proto = rclexecm.RclExecM()
+-    filter = RTFFilter(proto)
++    filter = RTFFilter(proto, command)
+     extract = rclexec1.Executor(proto, filter)
+     rclexecm.main(proto, extract)
+diff --git a/src/windows/mimeconf b/src/windows/mimeconf
+index 32e1ff734017e554e6306ee7f4426a3bd3cbfa6b..1ebe3fb56ddcbea6ec8142f817a1647e98e6af1b 100644
+--- a/src/windows/mimeconf
++++ b/src/windows/mimeconf
+@@ -45,6 +45,8 @@ application/vnd.openxmlformats-officedocument.spreadsheetml.sheet = \
+ 
+ application/x-ipynb+json = execm rclipynb.py
+ application/vnd.wordperfect = exec wpd/wpd2html;mimetype=text/html
++text/rtf = execm rclrtf.py;mimetype=text/html
++application/rtf = execm rclrtf.py;mimetype=text/html
+ 
+ # Image types use the packed rclimg Perl program. Use rclimgp.py instead for image OCR
+ image/avif = execm rclimg.exe

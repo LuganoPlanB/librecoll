@@ -10,10 +10,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from zipfile import BadZipFile, ZipFile
 
+from document_inputs import DOCUMENT_TOOLS, build_unrtf, document_pins, extract_from_source, stage_pyyaml
 from pristine_probe import INDEX, MACHINES, PYTHON_MODULES, PYTHON_SOURCE, QUERY, archive_members, pe_machine
+from pdf_inputs import POPPLER, POPPLER_TOOLS, pins_for, verified_input
 
 
 LOCK = Path(__file__).with_name("python311.lock.json")
@@ -26,11 +29,11 @@ EMBEDDED_CRT = {"vcruntime140.dll", "vcruntime140_1.dll"}
 # other import against the selected vcpkg, CPython or MSVC redistributable inputs.
 WINDOWS_DLLS = frozenset("""
     advapi32 avrt bcrypt bcryptprimitives cabinet cfgmgr32 comctl32 comdlg32
-    crypt32 cryptbase cryptsp dnsapi dwmapi gdi32 imagehlp imm32 iphlpapi
-    kernel32 kernelbase mpr msi msimg32 msvcrt ncrypt netapi32 normaliz ntdll
+    crypt32 cryptbase cryptsp dnsapi dwmapi dwrite gdi32 imagehlp imm32 iphlpapi
+    kernel32 kernelbase mpr msi msimg32 msvcrt mswsock ncrypt netapi32 normaliz ntdll
     ole32 oleacc oleaut32 pathcch powrprof propsys psapi rpcrt4 secur32 setupapi shell32
     shlwapi user32 userenv ucrtbase usp10 version winhttp wininet winmm wintrust
-    ws2_32 wsock32 wtsapi32
+    wldap32 ws2_32 wsock32 wtsapi32
 """.split())
 API_SET = re.compile(r"(?:api|ext)-ms-win-[a-z0-9-]+-l[0-9]+-[0-9]+-[0-9]+\.dll")
 DLL_NAME = re.compile(r"[a-z0-9_.+-]+\.dll")
@@ -167,7 +170,229 @@ def stage_configuration(source, package):
         shutil.copyfile(source / PYTHON_SOURCE / name, filters / name)
 
 
-def stage_runtime(*, source, build, installed, crt, embedded, output, arch, readobj):
+def run_tar(tar, *args):
+    result = subprocess.run(
+        [tar, *args], capture_output=True, timeout=120, check=False,
+        text=True, encoding="utf-8", errors="replace",
+    )
+    if result.returncode:
+        raise ValueError(f"{tar} could not read dependency archive: {result.stderr.strip()}")
+    return result.stdout.splitlines()
+
+
+def extract_poppler_package(archive, output, prefix, name, tar):
+    names = []
+    for member in run_tar(tar, "-tf", archive):
+        if member.endswith("/"):
+            continue
+        path = Path(member)
+        if path.is_absolute() or "\\" in member or ":" in member or ".." in path.parts:
+            raise ValueError(f"{archive.name}: unsafe tar member {member!r}")
+        if (
+            member == ".PKGINFO"
+            or member.startswith(f"{prefix}/share/licenses/")
+            or (name == "poppler-data" and member.startswith(f"{prefix}/share/poppler/"))
+            or (path.parts[:-1] == (prefix, "bin") and (
+                path.suffix.casefold() == ".dll" or (name == "poppler" and path.name in POPPLER_TOOLS)
+            ))
+        ):
+            names.append(member)
+    if ".PKGINFO" not in names or len(set(name.casefold() for name in names)) != len(names):
+        raise ValueError(f"{archive.name}: missing metadata or conflicting tar members")
+    output.mkdir()
+    run_tar(tar, "-xf", archive, "-C", output, *names)
+    for member in names:
+        path = output / member
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(output):
+            raise ValueError(f"{archive.name}: expected a regular file for {member}")
+
+
+def stage_utf8_manifest(executable, source, readobj):
+    # An embedded manifest would take precedence over this sidecar.
+    result = subprocess.run(
+        [readobj, "--coff-resources", executable], capture_output=True, timeout=30, check=False,
+    )
+    if result.returncode or not re.search(rb"Resources \[\s*\]", result.stdout):
+        raise ValueError(f"{executable.name}: expected no PE resources before adding the UTF-8 manifest")
+    template = (source / "packaging/windows/poppler.manifest").read_text(encoding="utf-8")
+    manifest = template.replace("Recoll.Poppler", f"Recoll.Filters.{executable.stem}")
+    executable.with_suffix(".exe.manifest").write_text(manifest, encoding="utf-8")
+
+
+def stage_poppler(package, inputs, scratch, source, arch, tar, machine, readobj):
+    poppler, _, target = pins_for(arch)
+    prefix = target["prefix"]
+    licenses = package / POPPLER / "share/licenses"
+    tools = package / POPPLER / "bin"
+    tools.mkdir(parents=True)
+    providers = {}
+    origins = {}
+    for name, pin in target["archives"].items():
+        archive = verified_input(pin, inputs)
+        expanded = scratch / f"poppler-{name}"
+        extract_poppler_package(archive, expanded, prefix, name, tar)
+        extracted = expanded / prefix
+        notice = licenses / name
+        notice.mkdir(parents=True)
+        shutil.copyfile(expanded / ".PKGINFO", notice / "PACKAGE.txt")
+        installed_licenses = extracted / "share/licenses"
+        if installed_licenses.is_dir():
+            shutil.copytree(installed_licenses, notice, dirs_exist_ok=True)
+        bindir = extracted / "bin"
+        if bindir.is_dir():
+            dlls = dlls_at(bindir)
+            if providers.keys() & dlls.keys():
+                raise ValueError(f"{archive.name}: competing Poppler DLL providers")
+            providers.update(dlls)
+            origins.update({dll: name for dll in dlls})
+
+    source_archive = verified_input(poppler["source"], inputs)
+    with tarfile.open(source_archive, "r:xz") as archive:
+        for license_name in ("COPYING", "COPYING3"):
+            license_file = archive.extractfile(f"poppler-{poppler['version']}/{license_name}")
+            if license_file is None:
+                raise ValueError(f"{source_archive.name} is missing {license_name}")
+            with license_file, (licenses / "poppler" / license_name).open("xb") as output:
+                shutil.copyfileobj(license_file, output)
+
+    binary_dir = scratch / "poppler-poppler" / prefix / "bin"
+    seeds = [binary_dir / name for name in POPPLER_TOOLS]
+    # NSS discovers these modules at runtime, outside the static import table.
+    for name in ("freebl3.dll", "softokn3.dll", "nssckbi.dll"):
+        if name not in providers:
+            raise ValueError(f"Poppler NSS runtime is missing {name}")
+        seeds.append(providers[name])
+    origins.update({name: "poppler" for name in POPPLER_TOOLS})
+    imports = copy_closure(seeds, tools, providers, (), machine=machine, readobj=readobj)
+    for name in POPPLER_TOOLS:
+        stage_utf8_manifest(tools / name, source, readobj)
+
+    data = scratch / "poppler-poppler-data" / prefix / "share/poppler"
+    for expected in ("cMap", "cidToUnicode", "nameToUnicode", "unicodeMap"):
+        if not (data / expected).is_dir():
+            raise ValueError(f"Poppler encoding data is missing {expected}")
+    shutil.copytree(data, package / POPPLER / "share/poppler")
+    resources = {
+        path.relative_to(package).as_posix(): sha256(path)
+        for path in sorted((package / POPPLER).rglob("*"))
+        if path.is_file() and path.suffix.casefold() not in PE_SUFFIXES
+    }
+    return (
+        {**poppler, "archives": target["archives"], "publisher_index": target["publisher_index"],
+         "resources": resources},
+        {name: {"imports": dependencies, "archive": origins[name.casefold()]}
+         for name, dependencies in imports.items()},
+    )
+
+
+def stage_lxml(inputs, interpreter, arch, machine, readobj):
+    _, lxml, target = pins_for(arch)
+    pin = target["wheel"]
+    wheel = verified_input(pin, inputs)
+    site = interpreter / "Lib/site-packages"
+    site.mkdir(parents=True)
+    dist_info = f"lxml-{lxml['version']}.dist-info"
+    with ZipFile(wheel) as archive:
+        for member in archive_members(archive):
+            if member.filename.split("/")[0] not in ("lxml", dist_info):
+                raise ValueError(f"{wheel.name}: unexpected wheel member {member.filename}")
+            if not member.is_dir():
+                path = site / member.filename
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member) as original, path.open("xb") as copy:
+                    shutil.copyfileobj(original, copy)
+    if len(list((site / "lxml").glob("etree.cp311-win_*.pyd"))) != 1:
+        raise ValueError(f"{wheel.name}: missing CPython 3.11 etree extension")
+    imports = {}
+    available = dlls_at(interpreter)
+    for path in sorted(site.rglob("*.pyd")):
+        dependencies = read_imports(path, machine, readobj)
+        if PYTHON_DLL not in dependencies:
+            raise ValueError(f"{path.name}: expected CPython 3.11 ABI")
+        for dependency in dependencies:
+            if dependency not in available and not is_windows_dll(dependency):
+                raise ValueError(f"{path.name}: unresolved lxml dependency {dependency}")
+        imports[path.relative_to(interpreter).as_posix()] = dependencies
+    return {**lxml, "wheel": pin}, imports
+
+
+def stage_documents(package, interpreter, inputs, pdf_inputs, scratch, source, arch, tar, machine, readobj):
+    lock, target, toolchain = document_pins(arch)
+    prefixes = package / DOCUMENT_TOOLS
+    bin_dir = prefixes / "bin"
+    bin_dir.mkdir(parents=True)
+    prefix = target["prefix"]
+    antiword = verified_input(target["antiword"], inputs)
+    antiword_root = scratch / "antiword"
+    antiword_root.mkdir()
+    members = run_tar(tar, "-tf", antiword)
+    maps = [name for name in members if re.fullmatch(rf"{prefix}/share/antiword/[A-Za-z0-9._-]+", name)]
+    if f"{prefix}/share/antiword/UTF-8.txt" not in maps:
+        raise ValueError(f"{antiword.name}: missing UTF-8.txt character map")
+    run_tar(tar, "-xf", antiword, "-C", antiword_root, ".PKGINFO", f"{prefix}/bin/antiword.exe", *maps)
+    shutil.copyfile(antiword_root / prefix / "bin/antiword.exe", bin_dir / "antiword.exe")
+    shutil.copytree(antiword_root / prefix / "share/antiword", prefixes / "share/antiword")
+    antiword_source = verified_input(lock["antiword"]["source"], inputs)
+    nested = "mingw-w64-antiword/antiword-0.37.tar.gz"
+    run_tar(tar, "-xf", antiword_source, "-C", antiword_root, nested)
+    extract_from_source(
+        antiword_root / nested, {"antiword-0.37/Docs/COPYING": "share/licenses/antiword/COPYING"}, prefixes,
+    )
+    shutil.copyfile(antiword_root / ".PKGINFO", prefixes / "share/licenses/antiword/PACKAGE.txt")
+
+    unrtf_archive = verified_input(lock["unrtf"]["source"], inputs)
+    version = lock["unrtf"]["version"]
+    unrtf_root = scratch / f"unrtf-{version}"
+    run_tar(tar, "-xf", unrtf_archive, "-C", scratch)
+    outputs = unrtf_root / "outputs"
+    if not all((outputs / name).is_file() for name in ("html.conf", "SYMBOL.charmap")):
+        raise ValueError(f"{unrtf_archive.name}: missing html.conf or SYMBOL.charmap")
+    unrtf_data = prefixes / "share/unrtf"
+    unrtf_data.mkdir(parents=True)
+    for path in sorted(outputs.iterdir()):
+        if path.suffix in (".conf", ".charmap"):
+            shutil.copyfile(path, unrtf_data / path.name)
+    shutil.copyfile(unrtf_root / "COPYING", prefixes / "share/licenses/UnRTF.txt")
+
+    _, _, pdf_target = pins_for(arch)
+    iconv_pin = pdf_target["archives"]["libiconv"]
+    iconv_archive = verified_input(iconv_pin, pdf_inputs)
+    iconv_root = scratch / "unrtf-iconv"
+    iconv_root.mkdir()
+    run_tar(tar, "-xf", iconv_archive, "-C", iconv_root, f"{prefix}/include/iconv.h", f"{prefix}/lib/libiconv.a")
+    compiler_archive = verified_input(toolchain, inputs)
+    toolchain_root = scratch / "llvm-mingw"
+    toolchain_root.mkdir()
+    run_tar(tar, "-xf", compiler_archive, "-C", toolchain_root)
+    toolchain_dir = compiler_archive.name.removesuffix(".zip").removesuffix(".tar.xz")
+    suffix = ".exe" if sys.platform == "win32" else ""
+    compiler = toolchain_root / toolchain_dir / "bin" / f"{target['triple']}-clang{suffix}"
+    build_unrtf(unrtf_root, compiler, iconv_root / prefix, bin_dir / "unrtf.exe")
+
+    yaml_source = verified_input(lock["pyyaml"]["source"], inputs)
+    stage_pyyaml(yaml_source, lock["pyyaml"]["version"], interpreter / "Lib/site-packages")
+    binaries = {}
+    for exe in sorted(bin_dir.glob("*.exe")):
+        imports = read_imports(exe, machine, readobj)
+        if any(not is_windows_dll(name) for name in imports):
+            raise ValueError(f"{exe.name}: unexpected non-system imports: {imports}")
+        binaries[exe.relative_to(package).as_posix()] = {"imports": imports, "sha256": sha256(exe)}
+        stage_utf8_manifest(exe, source, readobj)
+
+    return {
+        "antiword": {**lock["antiword"], "archive": target["antiword"]},
+        "unrtf": {**lock["unrtf"], "compiler": toolchain, "static_iconv": iconv_pin},
+        "pyyaml": lock["pyyaml"],
+        "resources": {
+            path.relative_to(package).as_posix(): sha256(path)
+            for directory in (prefixes, interpreter / "Lib/site-packages/yaml")
+            for path in sorted(directory.rglob("*"))
+            if path.is_file() and path.suffix.casefold() not in PE_SUFFIXES
+        },
+    }, binaries
+
+
+def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_inputs, output, arch, readobj, tar):
     lock = json.loads(LOCK.read_bytes())
     pin = lock["targets"][arch]["embedded"]
     machine = MACHINES[arch]
@@ -218,6 +443,13 @@ def stage_runtime(*, source, build, installed, crt, embedded, output, arch, read
             shutil.copyfile(module, python_api / module.name)
 
         stage_configuration(source, package)
+        poppler, poppler_imports = stage_poppler(
+            package, pdf_inputs, Path(scratch), source, arch, tar, machine, readobj,
+        )
+        lxml, lxml_imports = stage_lxml(pdf_inputs, interpreter, arch, machine, readobj)
+        documents, document_binaries = stage_documents(
+            package, interpreter, doc_inputs, pdf_inputs, Path(scratch), source, arch, tar, machine, readobj,
+        )
         shutil.copytree(source / "docs", package / "docs")
         shutil.copyfile(source / "src/COPYING", package / "COPYING.txt")
         shutil.copyfile(source / "packaging/windows/RUNTIME.md", package / "README-windows-build.txt")
@@ -227,12 +459,21 @@ def stage_runtime(*, source, build, installed, crt, embedded, output, arch, read
             "cpython": {"version": lock["version"], **lock["targets"][arch]},
             "vcpkg_baseline": vcpkg_baseline,
             "libmagic_database": {"vcpkg_path": magic.relative_to(installed).as_posix(), "sha256": sha256(magic)},
+            "poppler": poppler,
+            "lxml": lxml,
+            "documents": documents,
             "pe": {
                 (Path(prefix) / name).as_posix(): {"imports": imports, "sha256": sha256(package / prefix / name)}
-                for prefix, rows in (("", cli_imports), (INTERPRETER, python_imports), (PYTHON_MODULES, extension_imports))
+                for prefix, rows in (
+                    ("", cli_imports), (INTERPRETER, python_imports | lxml_imports), (PYTHON_MODULES, extension_imports),
+                )
                 for name, imports in sorted(rows.items())
             },
         }
+        for name, record in poppler_imports.items():
+            path = POPPLER / "bin" / name
+            evidence["pe"][path.as_posix()] = {**record, "sha256": sha256(package / path)}
+        evidence["pe"].update(document_binaries)
         (package / "runtime-inputs.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
         package.rename(output)
 
@@ -240,13 +481,13 @@ def stage_runtime(*, source, build, installed, crt, embedded, output, arch, read
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", required=True, choices=MACHINES)
-    for name in ("source", "build", "installed", "crt", "embedded", "output", "readobj"):
+    for name in ("source", "build", "installed", "crt", "embedded", "pdf-inputs", "doc-inputs", "output", "readobj", "tar"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
     paths = {key: value.resolve() if isinstance(value, Path) else value for key, value in vars(args).items()}
     try:
         stage_runtime(**paths)
-    except (OSError, ValueError, BadZipFile, subprocess.TimeoutExpired) as exc:
+    except (OSError, ValueError, BadZipFile, KeyError, tarfile.TarError, subprocess.TimeoutExpired) as exc:
         print(f"runtime staging failed: {exc}", file=sys.stderr)
         return 1
     return 0

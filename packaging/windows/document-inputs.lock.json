@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "antiword": {
+    "version": "0.37-3",
+    "source": {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-antiword-0.37-3.src.tar.zst",
+      "sha256": "f8a3df6bd30c947c441c12fcda67b677577816cb8484be1f9637c1421a7821dd"
+    }
+  },
+  "unrtf": {
+    "version": "0.21.14",
+    "source": {
+      "url": "https://ftp.gnu.org/gnu/unrtf/unrtf-0.21.14.tar.gz",
+      "sha256": "b1f72e87f195bd50dbc974b800918df61c881706c11716b7bd0a1981e81b9587"
+    },
+    "signature_fingerprint": "F8E3347256922A8AE767605B7808CE96D38B9201"
+  },
+  "pyyaml": {
+    "version": "6.0.4",
+    "publisher_manifest": "https://pypi.org/pypi/PyYAML/6.0.4/json",
+    "source": {
+      "url": "https://files.pythonhosted.org/packages/76/b8/c0b780928e2fb1c87e9e375818c6f121da2398b071012d1747be300b83f4/pyyaml-6.0.4.tar.gz",
+      "sha256": "e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a"
+    }
+  },
+  "llvm_mingw": {
+    "version": "20261215",
+    "hosts": {
+      "windows-x86_64": {
+        "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip",
+        "sha256": "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797"
+      },
+      "windows-arm64": {
+        "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-aarch64.zip",
+        "sha256": "229e7ee3a76c1a8a1814691508bbd1671976262f7b63b9c260aeac3bad047bc6"
+      },
+      "linux-x86_64": {
+        "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz",
+        "sha256": "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be"
+      }
+    }
+  },
+  "targets": {
+    "x86_64": {
+      "prefix": "clang64",
+      "antiword": {
+        "url": "https://repo.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-antiword-0.37-3-any.pkg.tar.zst",
+        "sha256": "a73cd179086689e2eb423745ea61765e308bf8d9dd500585600f04bd644b8efb"
+      },
+      "triple": "x86_64-w64-mingw32"
+    },
+    "arm64": {
+      "prefix": "clangarm64",
+      "antiword": {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-antiword-0.37-3-any.pkg.tar.zst",
+        "sha256": "fff02eec3ba86ce4ab4d0e7122dade819b441f68d276c4136a19860d3e513558"
+      },
+      "triple": "aarch64-w64-mingw32"
+    }
+  }
+}

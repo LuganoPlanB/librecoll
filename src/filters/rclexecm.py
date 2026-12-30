@@ -22,6 +22,7 @@
 
 import sys
 import os
+from pathlib import Path
 import tempfile
 import shutil
 import getopt
@@ -136,6 +137,28 @@ def which(program):
                 if is_exe(candidate):
                     return candidate
     return None
+
+
+def require_document_tool(program, *required_resources):
+    """Resolve the bundled document converter and its required data files."""
+    bundle = Path(__file__).resolve().with_name("document-tools")
+    if _g_mswindows and bundle.is_dir():
+        executable = bundle / "bin" / (program + ".exe")
+        resources = bundle / "share" / program
+        for path in (executable, *(resources / name for name in required_resources)):
+            if not path.is_file():
+                # The filter protocol uses bytes, even on a legacy Windows pipe.
+                message = f"RECFILTERROR HELPERNOTFOUND {program}: {path}\n"
+                sys.stdout.buffer.write(message.encode("utf-8", "backslashreplace"))
+                sys.stdout.buffer.flush()
+                sys.exit(1)
+        return str(executable), str(resources)
+
+    executable = which(program)
+    if executable:
+        return executable, None
+    print(f"RECFILTERROR HELPERNOTFOUND {program}", flush=True)
+    sys.exit(1)
 
 
 # Execute Python script. cmd is a list with the script name as first elt.

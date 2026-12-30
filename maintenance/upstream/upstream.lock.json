@@ -82,6 +82,22 @@
       "rationale": "Resolve the Windows data and configuration stack from the bundle and suppress bytecode writes for Windows filters and legacy Office helpers.",
       "tests": "Exercise shipped EPUB, XLS and PPT filters, default and explicit configuration, and relocated Windows indexing without writing package files.",
       "remove_when": "Upstream resolves the Windows bundle configuration and launches its Python filters without bytecode writes."
+    },
+    {
+      "file": "009-bundled-poppler.patch",
+      "paths": ["src/filters/rclpdf.py"],
+      "rationale": "Resolve the Windows PDF helpers by absolute package-relative exe paths without PATH or PATHEXT.",
+      "tests": "Exercise the offline PDF replay from a clean profile on Windows x64 and ARM64, and PDF indexing on Linux.",
+      "remove_when": "Upstream resolves each bundled PDF utility without PATH or PATHEXT."
+    },
+    {
+      "file": "010-windows-legacy-documents.patch",
+      "paths": [
+        "src/filters/rcldoc.py", "src/filters/rclexecm.py", "src/filters/rclrtf.py", "src/windows/mimeconf"
+      ],
+      "rationale": "Dispatch Windows DOC and RTF extraction to packaged executables with their character maps and actionable missing-data diagnostics.",
+      "tests": "Index legacy DOC and RTF on Windows x64 and ARM64, and verify missing-map errors from a disposable package copy.",
+      "remove_when": "The upstream Windows filters resolve bundled document tools and report missing resource files."
     }
   ]
 }
