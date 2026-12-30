@@ -1,0 +1,2471 @@
+diff --git a/src/common/rclutil.cpp b/src/common/rclutil.cpp
+index dc9f86620cc590f8acb3ac861640dd0664cc4a5c..5988eed685c37c3a4a9f181e2e882b09732e38ee 100644
+--- a/src/common/rclutil.cpp
++++ b/src/common/rclutil.cpp
+@@ -35,6 +35,7 @@
+ #define NOGDI
+ #include <windows.h>
+ #include <Shlobj.h>
++#include <sddl.h>
+ #include "safeunistd.h"
+ 
+ #else // !_WIN32 ->
+@@ -50,6 +51,7 @@
+ #endif
+ 
+ #include <mutex>
++#include <list>
+ #include <map>
+ #include <unordered_map>
+ #include <vector>
+@@ -167,7 +169,7 @@ static const string& path_wingetrcltmpdir()
+     return tdir;
+ }
+ 
+-static bool path_gettempfilename(string& filename, string&)
++static bool path_gettempfilename(string& filename, string& reason)
+ {
+     string tdir = tmplocation();
+     LOGDEB0("path_gettempfilename: tdir: [" << tdir << "]\n");
+@@ -175,12 +177,16 @@ static bool path_gettempfilename(string& filename, string&)
+ 
+     wchar_t buf[MAX_PATH + 1];
+     static wchar_t prefix[]{L"rcl"};
+-    GetTempFileNameW(dbuf.get(), prefix, 0, buf);
++    if (!GetTempFileNameW(dbuf.get(), prefix, 0, buf)) {
++        reason = "GetTempFileNameW failed: " + std::to_string(GetLastError());
++        return false;
++    }
+     wchartoutf8(buf, filename);
+ 
+     // Windows will have created a temp file, we delete it.
+     if (!DeleteFileW(buf)) {
+-        LOGSYSERR("path_wingettempfilename", "DeleteFileW", filename);
++        reason = "DeleteFileW failed: " + std::to_string(GetLastError());
++        return false;
+     } else {
+         LOGDEB1("path_wingettempfilename: DeleteFile " << filename << " Ok\n");
+     }
+@@ -589,12 +595,30 @@ bool maketmpdir(string& tdir, string& reason)
+     if (!path_gettempfilename(tdir, reason)) {
+         return false;
+     }
++    // Install the private ACL as part of the create operation. If another
++    // process took this name, CreateDirectoryW fails without reusing it.
++    PSECURITY_DESCRIPTOR descriptor = nullptr;
++    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
++            L"D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)", SDDL_REVISION_1, &descriptor, nullptr)) {
++        reason = "temporary directory security descriptor failed: " + std::to_string(GetLastError());
++        tdir.clear();
++        return false;
++    }
++    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
++    auto wide = utf8towchar(tdir);
++    bool created = CreateDirectoryW(wide.get(), &security) != FALSE;
++    if (!created)
++        reason = "CreateDirectoryW failed: " + std::to_string(GetLastError());
++    LocalFree(descriptor);
++    if (!created)
++        tdir.clear();
++    return created;
+ #endif
+ 
+     // At this point the directory does not exist yet except if we used
+     // mkdtemp
+ 
+-#if !defined(HAVE_MKDTEMP) || defined(_WIN32)
++#if !defined(HAVE_MKDTEMP) && !defined(_WIN32)
+     if (!path_makepath(tdir, 0700)) {
+         reason = string("maketmpdir: mkdir ") + tdir + " failed";
+         tdir.erase();
+diff --git a/src/filters/archivextract.py b/src/filters/archivextract.py
+index 00ee3f60d7d33dca5bb2505f45653288fc48a554..bac26b9e40316ae17eafe41244f79f65dbe06699 100644
+--- a/src/filters/archivextract.py
++++ b/src/filters/archivextract.py
+@@ -18,6 +18,40 @@
+ 
+ import rclexecm
+ import rclnamefilter
++from pathlib import PureWindowsPath
++
++
++def safe_member_name(name):
++    normalized = name.replace("\\", "/")
++    path = PureWindowsPath(normalized)
++    if (not normalized or path.anchor or ".." in path.parts or
++            any(":" in part or PureWindowsPath(part).is_reserved() for part in path.parts) or
++            any(ord(char) < 32 for char in name)):
++        raise ValueError(f"unsafe archive member path {name!r}")
++
++
++def check_member_size(size, limits):
++    if size < 0 or size > min(limits.maxmembersize, limits.budgetbytes):
++        raise ValueError("archive member exceeds expanded-byte limit")
++
++
++class ArchiveInventory:
++    def __init__(self, em):
++        self.em = em
++        self.count = 0
++        self.bytes = 0
++
++    def add(self, name, size=0):
++        safe_member_name(name)
++        self.count += 1
++        if self.count > self.em.budgetentries:
++            raise ValueError("archive entry limit exceeded")
++        self.bytes += size
++        if size < 0 or self.bytes > self.em.budgetbytes:
++            raise ValueError("archive exceeds expanded-byte limit")
++
++    def report(self):
++        self.em.setfield("Archiveentries", str(self.count))
+ 
+ 
+ class ArchiveExtractor:
+diff --git a/src/filters/rcl7z.py b/src/filters/rcl7z.py
+index 321be531243be4737f9457409ba41f3e0f0fd929..1e5332dd0fbc4e52f9ac2e25570c35e375352b52 100755
+--- a/src/filters/rcl7z.py
++++ b/src/filters/rcl7z.py
+@@ -8,7 +8,7 @@ import posixpath
+ import sys
+ 
+ import rclexecm
+-from archivextract import ArchiveExtractor
++from archivextract import ArchiveExtractor, ArchiveInventory, check_member_size
+ 
+ try:
+     from py7zr import FileInfo, Py7zIO, SevenZipFile, WriterFactory
+@@ -75,26 +75,33 @@ class SevenZipExtractor(ArchiveExtractor):
+             # Opening the stream here also supports byte paths on Unix.
+             self.stream = open(filename, "rb")
+             self.archive = SevenZipFile(self.stream, max_extract_size=self.em.maxmembersize)
+-            files = [entry for entry in self.archive.list() if entry.is_file]
++            inventory = ArchiveInventory(self.em)
++            files = []
++            for entry in self.archive.list():
++                inventory.add(entry.filename, entry.uncompressed if entry.is_file else 0)
++                if entry.is_file:
++                    files.append(entry)
+             self.names = [entry.filename for entry in files]
+             self.sizes = {entry.filename: entry.uncompressed for entry in files}
+             if len(self.names) != len(self.sizes):
+                 raise ValueError("duplicate 7z member path")
+             self.namelistlen = len(self.names)
++            inventory.report()
+             return True
+         except Exception as err:
+             self.closefile()
+-            self.em.rclog(f"7z open failed: {err}")
++            self.em.extraction_error(f"7z open failed: {err}")
+             return False
+ 
+     def extractone(self, ipath):
+         docdata = b""
+         ok = False
+-        factory = MemberFactory(self.em.maxmembersize)
++        limit = min(self.em.maxmembersize, self.em.budgetbytes)
++        factory = MemberFactory(limit)
+         try:
+             size = self.sizes[ipath]
+-            if size > self.em.maxmembersize:
+-                raise ValueError(f"7z member exceeds {self.em.maxmembersize} bytes")
++            check_member_size(size, self.em)
++            self.archive.max_extract_size = limit
+             self.archive.reset()
+             self.archive.extract(targets=[ipath], factory=factory)
+             if not factory.created or factory.buffer.size() != size:
+@@ -103,7 +110,7 @@ class SevenZipExtractor(ArchiveExtractor):
+             self.em.setfield("filename", posixpath.basename(ipath))
+             ok = True
+         except Exception as err:
+-            self.em.rclog(f"7z member extraction failed: {err}")
++            self.em.extraction_error(f"7z member extraction failed: {err}")
+         finally:
+             BytesIO.close(factory.buffer)
+ 
+diff --git a/src/filters/rclexecm.py b/src/filters/rclexecm.py
+index 3d5d81c64f574baced4b4e0f25a79316f4640905..c67ebe2dba01b73f31a1012316808e14810523b1 100644
+--- a/src/filters/rclexecm.py
++++ b/src/filters/rclexecm.py
+@@ -26,6 +26,7 @@ from pathlib import Path
+ import tempfile
+ import shutil
+ import getopt
++import subprocess
+ import rclconfig
+ import cmdtalk
+ 
+@@ -53,6 +54,29 @@ def makebytes(data):
+     return data
+ 
+ 
++class ExtractionLimit(ValueError):
++    pass
++
++
++def bounded_output(command, limit, **kwargs):
++    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, **kwargs) as process:
++        return read_converter_output(process, process.stdout, command, limit)
++
++
++def read_converter_output(process, stream, command, limit):
++    try:
++        data = stream.read(limit + 1)
++        if len(data) > limit:
++            raise ExtractionLimit("converter output exceeds expanded-byte limit")
++        status = process.wait()
++        if status:
++            raise subprocess.CalledProcessError(status, command, output=data)
++        return data
++    finally:
++        if process.poll() is None:
++            process.kill()
++
++
+ # Possibly decode binary file name for use as subprocess argument,
+ # depending on platform.
+ def subprocfile(fn):
+@@ -237,6 +261,8 @@ class RclExecM(cmdtalk.CmdTalk):
+         except:
+             self.maxmembersize = 50 * 1024
+         self.maxmembersize = self.maxmembersize * 1024
++        self.budgetbytes = 512 * 1024 * 1024
++        self.budgetentries = 10000
+ 
+         # Some of our params are binary, cmdtalk should not decode them
+         self.nodecodeinput = True
+@@ -260,10 +286,19 @@ class RclExecM(cmdtalk.CmdTalk):
+     def setfield(self, nm, value):
+         self.fields[nm] = value
+ 
++    def extraction_error(self, message):
++        message = message.encode("utf-8", "replace")[:4096].decode("utf-8", "ignore")
++        self.setfield("Filtererror", message)
++        self.rclog(message)
++
+     # Send answer: document, ipath, possible eof.
+     def answer(self, docdata, ipath, iseof=noteof, iserror=noerror):
+         if iserror != RclExecM.fileerror and iseof != RclExecM.eofnow:
+-            self.fields["Document"] = docdata
++            data = makebytes(docdata)
++            if len(data) > min(self.maxmembersize, self.budgetbytes):
++                self.extraction_error("filter output exceeds expanded-byte limit")
++                return self.answer(b"", b"", iseof=self.eofnow, iserror=self.fileerror)
++            self.fields["Document"] = data
+             if len(ipath):
+                 self.fields["Ipath"] = ipath
+             if len(self.mimetype):
+@@ -288,13 +323,16 @@ class RclExecM(cmdtalk.CmdTalk):
+             print("%s" % params, file=sys.stderr)
+             self.rclog("no filename ??", 1, 1)
+ 
++        self.budgetbytes = int(params.get("budgetbytes", 512 * 1024 * 1024))
++        self.budgetentries = int(params.get("budgetentries", 10000))
++
+         if len(params["filename"]) != 0:
+             try:
+                 if not processor.openfile(params):
+                     self.answer("", "", iserror=RclExecM.fileerror)
+                     return
+             except Exception as err:
+-                self.rclog("processmessage: openfile raised: [%s]" % err)
++                self.extraction_error(f"filter open failed: {err}")
+                 self.answer("", "", iserror=RclExecM.fileerror)
+                 return
+ 
+@@ -308,8 +346,8 @@ class RclExecM(cmdtalk.CmdTalk):
+             else:
+                 ok, data, ipath, eof = processor.getnext(params)
+         except Exception as err:
+-            self.rclog("getipath/next: exception: %s" % err)
+-            self.answer("", "", eof, RclExecM.fileerror)
++            self.extraction_error(f"filter extraction failed: {err}")
++            self.answer("", "", self.eofnow, RclExecM.fileerror)
+             return
+ 
+         #self.rclog("processmessage: ok %s eof %s ipath %s" % (ok, eof, ipath), level=2)
+diff --git a/src/filters/rclpdf.py b/src/filters/rclpdf.py
+index 25c3def9ccd67e23ce9072a2a714047fcb12109d..1a51e79269639a052293ea2d9246ed912ac7e96a 100755
+--- a/src/filters/rclpdf.py
++++ b/src/filters/rclpdf.py
+@@ -28,14 +28,13 @@ import sys
+ import re
+ import urllib.request
+ import subprocess
+-import tempfile
+ import glob
+ import traceback
+-import atexit
+-import signal
++from io import BytesIO
+ 
+ import rclexecm
+ import rclconfig
++from archivextract import ArchiveInventory
+ 
+ _mswindows = sys.platform == "win32"
+ 
+@@ -70,46 +69,8 @@ try:
+ except:
+     pass
+ 
+-tmpdir = None
+ 
+ 
+-def finalcleanup():
+-    global tmpdir
+-    if tmpdir:
+-        del tmpdir
+-        tmpdir = None
+-
+-
+-ocrproc = None
+-
+-
+-def signal_handler(signal, frame):
+-    global ocrproc
+-    if ocrproc:
+-        ocrproc.wait()
+-        ocrproc = None
+-    sys.exit(1)
+-
+-
+-atexit.register(finalcleanup)
+-
+-# Not all signals necessary exist on all systems, use catch
+-try:
+-    signal.signal(signal.SIGHUP, signal_handler)
+-except:
+-    pass
+-try:
+-    signal.signal(signal.SIGINT, signal_handler)
+-except:
+-    pass
+-try:
+-    signal.signal(signal.SIGQUIT, signal_handler)
+-except:
+-    pass
+-try:
+-    signal.signal(signal.SIGTERM, signal_handler)
+-except:
+-    pass
+ 
+ ## Special case utility: extract text between <pre> and </pre> from pdftohtml output. This is
+ ## only used if pdfforceocr is set, which really of rare use, which is why we chose the
+@@ -206,8 +167,6 @@ class PDFExtractor:
+         cf_attach = self.config.getConfParam("pdfattach")
+         if cf_attach is None or rclexecm.configparamtrue(cf_attach):
+             self.pdfdetach = poppler_tool("pdfdetach")
+-        if self.pdfdetach:
+-            self.maybemaketmpdir()
+ 
+     def _popplerutilversion(self, tool):
+         try:
+@@ -271,28 +230,41 @@ class PDFExtractor:
+                 EMF = None
+                 pass
+ 
+-    # Extract all attachments if any into temporary directory
++    @property
++    def output_limit(self):
++        return min(self.em.budgetbytes, self.em.maxmembersize)
++
++    # Inventory attachments without letting PDF names control output paths.
+     def extractAttach(self):
+         if self.attextractdone:
+             return True
+         self.attextractdone = True
+ 
+-        global tmpdir
+-        if not tmpdir or not self.pdfdetach:
++        if not self.pdfdetach:
+             # no big deal
+             return True
+         try:
+-            tmpdir.vacuumdir()
+-            subprocess.check_call(
+-                [self.pdfdetach, "-saveall", "-o", tmpdir.getpath(), self.filename],
+-                stdout=sys.stderr,
+-            )
+-            self.attachlist = sorted(os.listdir(tmpdir.getpath()))
+-            return True
+-        except Exception as e:
+-            self.em.rclog("extractAttach: failed: %s" % e)
+-            # Return true anyway, pdf attachments are no big deal
++            listing = rclexecm.bounded_output(
++                [self.pdfdetach, "-list", "-enc", "UTF-8", self.filename], self.output_limit,
++            ).decode("utf-8").splitlines()
++        except subprocess.CalledProcessError:
++            # The main text extraction reports protected or unreadable PDFs.
+             return True
++        count = re.fullmatch(r"(\d+) embedded files?", listing[0]) if listing else None
++        if not count or int(count[1]) != len(listing) - 1:
++            raise ValueError("invalid PDF attachment listing")
++        attachments = {}
++        inventory = ArchiveInventory(self.em)
++        for index, line in enumerate(listing[1:], 1):
++            number, separator, name = line.partition(": ")
++            if not separator or number != str(index) or name in attachments:
++                raise ValueError("invalid or duplicate PDF attachment name")
++            inventory.add(name)
++            attachments[name] = index
++        self.attachments = attachments
++        self.attachlist = sorted(attachments)
++        inventory.report()
++        return True
+ 
+     # Extract PDF custom properties into a dict. Only works with newer pdfinfo versions
+     def _customfields(self):
+@@ -300,11 +272,9 @@ class PDFExtractor:
+             return {}
+         try:
+             fields = {}
+-            output = subprocess.check_output(
+-                [self.pdfinfo, "-custom", self.filename],
+-                stderr=subprocess.STDOUT,
+-                encoding="utf-8",
+-            )
++            output = rclexecm.bounded_output(
++                [self.pdfinfo, "-custom", self.filename], self.output_limit, stderr=subprocess.STDOUT,
++            ).decode("utf-8")
+             for line in output.split("\n"):
+                 colon = line.find(":")
+                 if colon > 0:
+@@ -321,7 +291,9 @@ class PDFExtractor:
+                     ):
+                         fields[fld] = value
+             return fields
+-        except:
++        except rclexecm.ExtractionLimit:
++            raise
++        except (OSError, ValueError, subprocess.CalledProcessError):
+             return {}
+ 
+     # pdftotext (used to?) badly escape text inside the header
+@@ -432,7 +404,7 @@ class PDFExtractor:
+         emf = EMF.MetaFixer() if EMF else None
+ 
+         # Execute pdfinfo and extract the XML packet
+-        all = subprocess.check_output([self.pdfinfo, "-meta", self.filename])
++        all = rclexecm.bounded_output([self.pdfinfo, "-meta", self.filename], self.output_limit)
+         res = self.re_xmlpacket.search(all)
+         xml = res.group(1) if res else ""
+         # self.em.rclog(f"extrameta: XML: [{xml}]")
+@@ -517,29 +489,6 @@ class PDFExtractor:
+         else:
+             return html
+ 
+-    def maybemaketmpdir(self):
+-        global tmpdir
+-        if tmpdir:
+-            if not tmpdir.vacuumdir():
+-                self.em.rclog("openfile: vacuumdir %s failed" % tmpdir.getpath())
+-                return False
+-        else:
+-            tmpdir = rclexecm.SafeTmpDir("rclpdf", self.em)
+-            # self.em.rclog("Using temporary directory %s" % tmpdir.getpath())
+-            if self.pdfdetach and re.match(r"/snap/", self.pdfdetach):
+-                # We used to perform this test because pdftk was a snap package on
+-                # ubuntu. Don't know if this can be the case for pdfdetach (poppler-utils), but
+-                # the test won't hurt anyway. Check that tmpdir belongs to the user as snap
+-                # commands can't use /tmp to share files. Don't generate an error as this only
+-                # affects attachment extraction
+-                ok = False
+-                if "TMPDIR" in os.environ:
+-                    st = os.stat(os.environ["TMPDIR"])
+-                    if st.st_uid == os.getuid():
+-                        ok = True
+-                if not ok:
+-                    self.em.rclog("pdfdetach is a snap command and needs TMPDIR to be owned by you")
+-
+     def _process_annotations(self, html):
+         try:
+             # Note: can't directly use the path as it's binary and poppler's
+@@ -616,7 +565,7 @@ class PDFExtractor:
+     def _process_outline(self):
+         import xml.sax
+ 
+-        data = subprocess.check_output(
++        data = rclexecm.bounded_output(
+             [
+                 self.pdftohtml,
+                 "-i",
+@@ -626,7 +575,7 @@ class PDFExtractor:
+                 "-xml",
+                 "-stdout",
+                 self.filename,
+-            ]
++            ], self.output_limit
+         )
+ 
+         class OutlineHandler(xml.sax.ContentHandler):
+@@ -668,18 +617,15 @@ class PDFExtractor:
+         else:
+             eof = rclexecm.RclExecM.noteof
+ 
+-        process = subprocess.Popen(
+-            [self.pdftotext, "-htmlmeta", "-enc", "UTF-8", "-eol", "unix", "-q", self.filename, "-"],
+-            stdout=subprocess.PIPE,
+-        )
+-
+-        html, isempty = self._fixhtml(process.stdout)
+-        # self.em.rclog("ISEMPTY: %d : data: \n%s" % (isempty, html))
+-        process.stdout.close()
+-        status = process.wait()
+-        if status:
+-            self.em.rclog(f"pdftotext failed for {self.filename} status {status}")
++        try:
++            data = rclexecm.bounded_output(
++                [self.pdftotext, "-htmlmeta", "-enc", "UTF-8", "-eol", "unix", "-q", self.filename, "-"],
++                self.output_limit,
++            )
++        except subprocess.CalledProcessError as error:
++            self.em.extraction_error(f"pdftotext failed for {self.filename} status {error.returncode}")
+             return (False, "", "", rclexecm.RclExecM.eofnow)
++        html, isempty = self._fixhtml(BytesIO(data))
+ 
+         self.config.setKeyDir(os.path.dirname(self.filename))
+         forceocr = rclexecm.configparamtrue(self.config.getConfParam("pdfforceocr"))
+@@ -687,12 +633,11 @@ class PDFExtractor:
+             if rclexecm.configparamtrue(self.config.getConfParam("pdfocr")):
+                 cmd = [sys.executable, os.path.join(_execdir, "rclocr.py"), self.filename, ]
+                 try:
+-                    global ocrproc
+-                    ocrproc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+-                    data, stderr = ocrproc.communicate()
+-                    ocrproc = None
++                    data = rclexecm.bounded_output(cmd, self.output_limit)
+                     bef,pre,aft = _splithtml(html)
+                     html = bef + pre + rclexecm.htmlescape(data) + aft
++                except rclexecm.ExtractionLimit:
++                    raise
+                 except Exception as e:
+                     self.em.rclog(f"{cmd} failed: {e}")
+                     pass
+@@ -700,6 +645,8 @@ class PDFExtractor:
+         if self.extrameta:
+             try:
+                 html = self._setextrameta(html)
++            except rclexecm.ExtractionLimit:
++                raise
+             except Exception as err:
+                 self.em.rclog(f"Metadata extraction failed: {err} {traceback.format_exc()}")
+ 
+@@ -707,6 +654,8 @@ class PDFExtractor:
+             try:
+                 outlinetext = self._process_outline()
+                 html = self._injectmeta(html, [("description", outlinetext),])
++            except rclexecm.ExtractionLimit:
++                raise
+             except Exception as err:
+                 self.em.rclog(f"Outline extraction failed: {err} {traceback.format_exc()}")
+ 
+@@ -725,17 +674,34 @@ class PDFExtractor:
+                 return (False, "", "", rclexecm.RclExecM.eofnow)
+         if type(ipath) != type(""):
+             ipath = ipath.decode("utf-8")
+-        path = os.path.join(tmpdir.getpath(), ipath)
+-        if os.path.isfile(path):
+-            f = open(path, "rb")
+-            docdata = f.read()
+-            f.close()
++        if ipath not in self.attachments:
++            raise ValueError("unknown PDF attachment")
++        docdata = self.attachment_data(self.attachments[ipath])
+         if self.currentindex == len(self.attachlist) - 1:
+             eof = rclexecm.RclExecM.eofnext
+         else:
+             eof = rclexecm.RclExecM.noteof
+         return (True, docdata, ipath, eof)
+ 
++    def attachment_data(self, index):
++        prefix = [self.pdfdetach, "-save", str(index), "-o"]
++        if _mswindows:
++            # The pinned bundle's pdfdetach supports binary stdout for -o -.
++            return rclexecm.bounded_output([*prefix, "-", self.filename], self.output_limit)
++        # Upstream pdfdetach can open an inherited descriptor as its output
++        # file. The descriptor refers to a pipe, with no regular-file spool.
++        read_fd, write_fd = os.pipe()
++        with os.fdopen(read_fd, "rb") as stream:
++            command = [*prefix, f"/dev/fd/{write_fd}", self.filename]
++            try:
++                child = subprocess.Popen(
++                    command, pass_fds=(write_fd,), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
++                )
++            finally:
++                os.close(write_fd)
++            with child:
++                return rclexecm.read_converter_output(child, stream, command, self.output_limit)
++
+     ###### File type handler api, used by rclexecm ---------->
+     def openfile(self, params):
+         if not self.pdftotext:
+@@ -747,6 +713,8 @@ class PDFExtractor:
+         # self.em.rclog("openfile: [%s]" % self.filename)
+         self.currentindex = -1
+         self.attextractdone = False
++        self.attachments = {}
++        self.attachlist = []
+ 
+         if self.pdfdetach:
+             preview = os.environ.get("RECOLL_FILTER_FORPREVIEW", "no")
+@@ -788,7 +756,7 @@ class PDFExtractor:
+                 # self.em.rclog("getnext: returning ok for [%s]" % ipath)
+                 return (ok, data, ipath, eof)
+             except Exception as ex:
+-                self.em.rclog(
++                self.em.extraction_error(
+                     "getnext: extractone failed for index %d: %s"
+                     % (self.currentindex, ex)
+                 )
+diff --git a/src/filters/rcltar.py b/src/filters/rcltar.py
+index c105d42b710147a39cfa4694fda6dc868ae12007..fe9f8c36e1a808d9b6506631acf72b09185f0312 100755
+--- a/src/filters/rcltar.py
++++ b/src/filters/rcltar.py
+@@ -11,7 +11,7 @@ import posixpath
+ import tarfile
+ 
+ import rclexecm
+-from archivextract import ArchiveExtractor
++from archivextract import ArchiveExtractor, ArchiveInventory, check_member_size
+ 
+ class TarExtractor(ArchiveExtractor):
+     def __init__(self, em: rclexecm.RclExecM) -> None:
+@@ -22,18 +22,16 @@ class TarExtractor(ArchiveExtractor):
+         docdata = b""
+         try:
+             info = self.members[ipath]
+-            if info.size > self.em.maxmembersize:
+-                # skip
+-                docdata = b""
+-                self.em.rclog(f"extractone: entry {ipath!r} size {info.size} too big")
+-            else:
+-                with self.tar.extractfile(info) as f:
+-                    docdata = f.read()
++            check_member_size(info.size, self.em)
++            with self.tar.extractfile(info) as f:
++                docdata = f.read(info.size)
++            if len(docdata) != info.size:
++                raise ValueError("truncated TAR member")
+             self.em.setfield("filename", posixpath.basename(ipath))
+             self.em.setfield("modificationdate", str(info.mtime))
+             ok = True
+         except Exception as err:
+-            self.em.rclog(f"Exception: {err}")
++            self.em.extraction_error(f"TAR member extraction failed: {err}")
+             ok = False
+         iseof = rclexecm.RclExecM.noteof
+         if self.currentindex >= self.namelistlen - 1:
+@@ -57,17 +55,22 @@ class TarExtractor(ArchiveExtractor):
+         try:
+             self.tar = tarfile.open(name=filename, mode="r:*")
+             self.members = {}
+-            for entry in self.tar.getmembers():
++            inventory = ArchiveInventory(self.em)
++            for entry in self.tar:
++                # Check before iterating to the next header, which may seek
++                # through all the intervening bytes of a compressed stream.
++                inventory.add(entry.name, entry.size)
+                 if entry.isfile():
+                     if entry.name in self.members:
+                         raise ValueError("duplicate TAR member path")
+                     self.members[entry.name] = entry
+             self.names = list(self.members)
+             self.namelistlen = len(self.names)
++            inventory.report()
+             return True
+         except (OSError, ValueError, tarfile.TarError) as err:
+             self.closefile()
+-            self.em.rclog(f"TAR open failed: {err}")
++            self.em.extraction_error(f"TAR open failed: {err}")
+             return False
+ 
+     def getipath(self, params):
+diff --git a/src/filters/rcluncomp.py b/src/filters/rcluncomp.py
+index 04fd86248cc92105b8eda7548c27856963c3ed9e..e58d5f185711d1aea4fde5d4b2aa9113f3f3de1c 100644
+--- a/src/filters/rcluncomp.py
++++ b/src/filters/rcluncomp.py
+@@ -30,7 +30,7 @@ def decompress(helper, codec, source, directory, limit):
+                     remaining = limit
+                     while chunk := process.stdout.read(min(CHUNK_SIZE, remaining + 1)):
+                         if len(chunk) > remaining:
+-                            raise ValueError(f"decompressed output exceeds {limit} bytes")
++                            raise rclexecm.ExtractionLimit(f"decompressed output exceeds expanded-byte limit ({limit} bytes)")
+                         target.write(chunk)
+                         remaining -= len(chunk)
+                     if process.wait():
+@@ -59,6 +59,7 @@ def main(argv):
+         return 2
+     try:
+         limit = int(os.environ.get("RECOLL_FILTER_MAXMEMBERKB", "50000")) * 1024
++        limit = min(limit, int(os.environ.get("RECOLL_FILTER_BUDGETBYTES", str(limit))))
+         if limit < 0:
+             raise ValueError("invalid decompression size limit")
+         # Older profiles pass 7z as the format and rely on automatic detection.
+@@ -66,6 +67,11 @@ def main(argv):
+         if codec == "gzip" and source.suffix == ".Z":
+             codec = "z"
+         output = decompress(helper, codec, source, Path(outdir).resolve(), limit)
++    except rclexecm.ExtractionLimit as err:
++        message = f"RECFILTERROR LIMIT {err}"
++        rclexecm.logmsg(message, 2)
++        sys.stdout.buffer.write(message.encode("utf-8") + b"\n")
++        return 4
+     except (OSError, ValueError) as err:
+         rclexecm.logmsg(f"7-Zip decompression failed: {err}", 2)
+         return 4
+diff --git a/src/filters/rclzip.py b/src/filters/rclzip.py
+index c0ce33f20c08a7c5475b66457e3fa9af69096ff3..9a931c7ed406b84bf5a1a1e56a20d7b85fc44fed 100755
+--- a/src/filters/rclzip.py
++++ b/src/filters/rclzip.py
+@@ -21,11 +21,12 @@
+ import os
+ import posixpath
+ import datetime
++import stat
+ 
+ from zipfile import ZipFile
+ 
+ import rclexecm
+-from archivextract import ArchiveExtractor
++from archivextract import ArchiveExtractor, ArchiveInventory, check_member_size
+ 
+ # Note about file names (updated for python 3)
+ #
+@@ -99,16 +100,16 @@ class ZipExtractor(ArchiveExtractor):
+ 
+     def extractone(self, ipath):
+         # self.em.rclog(f"extractone: ipath [{ipath}]")
+-        docdata = ""
++        docdata = b""
+         try:
+             info = self.zip.getinfo(ipath)
+-            # There could be a 4GB Iso in the zip. We have to set a limit
+-            if info.file_size > self.em.maxmembersize:
+-                self.em.rclog("extractone: entry %s size %d too big" % (ipath, info.file_size))
+-                docdata = ""
+-                # raise BadZipfile()
+-            else:
+-                docdata = self.zip.read(ipath)
++            if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
++                raise ValueError("ZIP item is not a regular file")
++            check_member_size(info.file_size, self.em)
++            with self.zip.open(info) as member:
++                docdata = member.read(info.file_size + 1)
++            if len(docdata) != info.file_size:
++                raise ValueError("ZIP member does not match the archive header")
+             try:
+                 # We are assuming here that the zip uses forward slash separators, which is not
+                 # necessarily the case. At worse, we'll get a wrong or no file name, which is
+@@ -121,7 +122,7 @@ class ZipExtractor(ArchiveExtractor):
+                 pass
+             ok = True
+         except Exception as err:
+-            #self.em.rclog(f"{err}")
++            self.em.extraction_error(f"ZIP member extraction failed: {err}")
+             ok = False
+         iseof = rclexecm.RclExecM.noteof
+         if self.currentindex >= self.namelistlen - 1:
+@@ -161,24 +162,44 @@ class ZipExtractor(ArchiveExtractor):
+             # has no such restriction. We might be able to use the filesystemencoding and
+             # surrogateescape thingy, but let's leave well enough alone...
+             self.f = open(self.filename, "rb")
+-            self.zip = ZipFile(self.f, metadata_encoding = metadataencoding)
++            self.zip = ZipFile(self.f, metadata_encoding=metadataencoding)
+         except Exception as err_1:
+             # Sometimes, the detected encoding may be wrong and cause exceptions. Also
+             # metadata_encoding is new in Python 3.11 or such, so we want a fallback
+             try:
+                 self.em.rclog("openfile: failed: [%s]" % err_1)
+                 self.em.rclog("openfile: try again with default encoding")
++                self.closefile()
+                 self.f = open(self.filename, "rb")
+                 self.zip = ZipFile(self.f)
+             except Exception as err_2:
+-                self.em.rclog("openfile: failed again: [%s]" % err_2)
++                self.closefile()
++                self.em.extraction_error(f"ZIP open failed: {err_2}")
+                 return False
+-        self.namelistlen = len(self.zip.namelist())
+-        return True
++        try:
++            inventory = ArchiveInventory(self.em)
++            names = set()
++            self.names = []
++            for entry in self.zip.infolist():
++                inventory.add(entry.orig_filename, entry.file_size)
++                if entry.is_dir() or stat.S_ISLNK(entry.external_attr >> 16):
++                    continue
++                if entry.filename in names or entry.filename != entry.orig_filename:
++                    raise ValueError("duplicate or invalid ZIP member path")
++                names.add(entry.filename)
++                self.names.append(entry.filename)
++            self.namelistlen = len(self.names)
++            inventory.report()
++            return True
++        except ValueError as err:
++            self.closefile()
++            self.em.extraction_error(f"ZIP open failed: {err}")
++            return False
+         
+     def getname(self, index):
+-        return self.zip.infolist()[index].filename 
+-    # getipath from ArchiveExtractor
++        return self.names[index]
++    def getipath(self, params):
++        return self.extractone(params["ipath"].decode("utf-8"))
+     # getnext inherited from ArchiveExtractor
+ 
+ 
+diff --git a/src/internfile/extrameta.cpp b/src/internfile/extrameta.cpp
+index 221bba76f86bf0795dcc4d207b390d6efd00bfb9..716bb94731de8fb1d95754752be6082cad519369 100644
+--- a/src/internfile/extrameta.cpp
++++ b/src/internfile/extrameta.cpp
+@@ -38,6 +38,10 @@ using std::vector;
+ #include "rcldoc.h"
+ #include "execmd.h"
+ #include "conftree.h"
++#include "extrameta.h"
++#include "filterbudget.h"
++#include "mh_exec.h"
++#include "rclutil.h"
+ #ifdef ENABLE_MOOBFS
+ #include "moobfsxattrs.h"
+ #endif // ENABLE_MOOBFS
+@@ -177,7 +181,7 @@ void docFieldsFromXattrs(RclConfig *cfg, const map<string, string>& xfields, Rcl
+     }
+ }
+ 
+-void reapMetaCmds(RclConfig* cfg, const string& path, map<string, string>& cfields)
++void reapMetaCmds(RclConfig* cfg, const string& path, map<string, string>& cfields, FilterBudget& budget)
+ {
+     const auto& reapers = cfg->getMDReapers();
+     if (reapers.empty())
+@@ -191,8 +195,25 @@ void reapMetaCmds(RclConfig* cfg, const string& path, map<string, string>& cfiel
+             cmd.push_back(s);
+         }
+         string output;
+-        if (ExecCmd::backtick(cmd, output)) {
+-            cfields[reaper.fieldname] =  output;
++        TempDir work;
++        if (!work.ok())
++            throw FilterLimit("could not create a private metadata filter directory");
++        ExecCmd command(ExecCmd::EXF_FILTER);
++        configureFilterDirectory(command, work.dirname());
++        int memory = 0;
++        cfg->getConfParam("filtermaxmbytes", &memory);
++        command.setrlimit_as(memory);
++        command.setFileSizeLimit(budget.bytes());
++        MEAdv advise(0, &budget, true);
++        advise.setmaxkbs(budget.memberKbytes());
++        command.setAdvise(&advise);
++        command.setTimeout(100);
++        try {
++            budget.checkTime();
++            if (command.doexec(cmd, nullptr, &output) == 0)
++                cfields[reaper.fieldname] = std::move(output);
++        } catch (HandlerMaxSize) {
++            throw FilterLimit("external metadata exceeds membermaxkbs");
+         }
+     }
+ }
+diff --git a/src/internfile/extrameta.h b/src/internfile/extrameta.h
+index d70b827c4e35569c5418b3e1f818da85170dc098..fc7c3cd4d4f267562f8e33e7a7be6f8f8585b480 100644
+--- a/src/internfile/extrameta.h
++++ b/src/internfile/extrameta.h
+@@ -25,6 +25,7 @@
+ #include <string>
+ 
+ class RclConfig;
++class FilterBudget;
+ namespace Rcl {class Doc;};
+ 
+ /** Read external attributes, possibly ignore some or change the names
+@@ -39,7 +40,7 @@ extern void docFieldsFromXattrs(
+ 
+ /** Get metadata by executing commands */
+ extern void reapMetaCmds(RclConfig* config, const std::string& path, 
+-             std::map<std::string, std::string>& xfields);
++             std::map<std::string, std::string>& xfields, FilterBudget& budget);
+ 
+ /** Turn the pre-processed ext cmd metadata into doc fields */
+ extern void docFieldsFromMetaCmds(
+diff --git a/src/internfile/filterbudget.h b/src/internfile/filterbudget.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0161513b94b2bd17a8034f51be78f8dc9c564c8a
+--- /dev/null
++++ b/src/internfile/filterbudget.h
+@@ -0,0 +1,110 @@
++/* Resource limits shared by the external handlers of one Recoll item. */
++#ifndef RECOLL_FILTERBUDGET_H
++#define RECOLL_FILTERBUDGET_H
++
++#include <algorithm>
++#include <chrono>
++#include <cstdint>
++#include <filesystem>
++#include <stdexcept>
++
++#include "cancelcheck.h"
++#include "execmd.h"
++#include "pathut.h"
++#include "rclconfig.h"
++
++class FilterLimit : public std::runtime_error {
++public:
++    using std::runtime_error::runtime_error;
++};
++
++class FilterBudget {
++public:
++    void start(RclConfig *config)
++    {
++        int seconds = 1200, kbytes = 512 * 1024, entries = 10000, depth = 20;
++        config->getConfParam("filtermaxseconds", &seconds);
++        config->getConfParam("filtermaxexpandedkbs", &kbytes);
++        config->getConfParam("filtermaxentries", &entries);
++        config->getConfParam("filtermaxdepth", &depth);
++        config->getConfParam("membermaxkbs", &m_memberkbs);
++        m_deadline = seconds <= 0 ? Clock::time_point::max() :
++            Clock::now() + std::chrono::seconds(seconds);
++        m_bytes = std::int64_t(std::max(kbytes, 1)) * 1024;
++        m_entries = std::max(entries, 1);
++        m_depth = std::clamp(depth, 1, 20);
++        m_memberkbs = std::max(m_memberkbs, 1);
++    }
++
++    void checkTime() const
++    {
++        CancelCheck::instance().checkCancel();
++        if (Clock::now() >= m_deadline)
++            throw FilterLimit("item time limit exceeded");
++    }
++
++    void consumeBytes(std::int64_t count)
++    {
++        if (count < 0 || count > m_bytes)
++            throw FilterLimit("item expanded-byte limit exceeded");
++        m_bytes -= count;
++    }
++
++    void consumeEntries(int count)
++    {
++        if (count < 0 || count > m_entries)
++            throw FilterLimit("item entry limit exceeded");
++        m_entries -= count;
++    }
++
++    void checkDepth(std::size_t depth) const
++    {
++        if (depth > m_depth)
++            throw FilterLimit("item nesting depth limit exceeded");
++    }
++
++    std::int64_t bytes() const { return m_bytes; }
++    int entries() const { return m_entries; }
++    int memberKbytes() const { return m_memberkbs; }
++
++private:
++    using Clock = std::chrono::steady_clock;
++    Clock::time_point m_deadline{Clock::time_point::max()};
++    std::int64_t m_bytes{512 * 1024 * 1024};
++    int m_entries{10000};
++    std::size_t m_depth{20};
++    int m_memberkbs{50000};
++};
++
++inline void configureFilterDirectory(ExecCmd& command, const std::string& directory)
++{
++    command.setWorkDir(directory);
++    for (auto name : {"TMPDIR", "TMP", "TEMP"})
++        command.putenv(name, directory);
++}
++
++// Filters may hand back a regular file created directly in their private
++// directory. Do not follow a link, accept a device, or reopen a file elsewhere.
++inline bool filterOutputFile(const std::string& directory, const std::string& filename)
++{
++    namespace fs = std::filesystem;
++    if (directory.empty() || filename.find('\0') != std::string::npos)
++        return false;
++#if defined(__cpp_char8_t)
++    auto file = fs::path(std::u8string(filename.begin(), filename.end()));
++    auto root = fs::path(std::u8string(directory.begin(), directory.end()));
++#else
++    auto file = fs::u8path(filename);
++    auto root = fs::u8path(directory);
++#endif
++    if (!file.is_absolute())
++        return false;
++    std::error_code ec;
++    if (!fs::equivalent(root, file.parent_path(), ec) || ec)
++        return false;
++    if (!path_isfile(filename) || !fs::is_regular_file(fs::symlink_status(file, ec)) || ec)
++        return false;
++    return fs::hard_link_count(file, ec) == 1 && !ec;
++}
++
++#endif
+diff --git a/src/internfile/internfile.cpp b/src/internfile/internfile.cpp
+index b77abe75494e332078f03bd9162e1998fc62e5f5..492c06557feb2ca1199df75ea97b934cec7e781a 100644
+--- a/src/internfile/internfile.cpp
++++ b/src/internfile/internfile.cpp
+@@ -38,6 +38,7 @@ using namespace std;
+ // #define LOGGER_LOCAL_LOGINC 4
+ #include "log.h"
+ #include "mimehandler.h"
++#include "mh_execm.h"
+ #include "pathut.h"
+ #include "rclconfig.h"
+ #include "mh_html.h"
+@@ -139,7 +140,9 @@ FileInterner::FileInterner(const string &fn, const struct PathStat& stp,
+         return;
+     }
+     initcommon(cnf, flags);
++    std::unique_ptr<Uncomp> state(m_uncomp);
+     init(fn, stp, cnf, flags, imime);
++    state.release();
+ }
+ 
+ // Note that we always succeed (set m_ok = true), except in internal
+@@ -210,6 +213,7 @@ void FileInterner::init(const string &f, const struct PathStat& stp,
+                 maxkbs < 0 || stp.pst_type == PathStat::PST_INVALID ||
+                 int(stp.pst_size / 1024) < maxkbs) {
+                 if (!m_uncomp->uncompressfile(m_fn, ucmd, m_tfile)) {
++                    m_reason = m_uncomp->getError();
+                     m_ok = true;
+                     return;
+                 }
+@@ -246,7 +250,14 @@ void FileInterner::init(const string &f, const struct PathStat& stp,
+         reapXAttrs(m_cfg, f, m_XAttrsFields);
+ 
+     // Gather metadata from external commands as configured.
+-    reapMetaCmds(m_cfg, f, m_cmdFields);
++    try {
++        reapMetaCmds(m_cfg, f, m_cmdFields, m_uncomp->budget());
++    } catch (const FilterLimit& error) {
++        m_reason = string("RECFILTERROR LIMIT ") + error.what();
++        LOGERR("FileInterner: [" << m_fn << "] " << m_reason << "\n");
++        m_ok = true;
++        return;
++    }
+ 
+     m_mimetype = l_mime;
+ 
+@@ -261,6 +272,8 @@ void FileInterner::init(const string &f, const struct PathStat& stp,
+     }
+     df->set_property(Dijon::Filter::OPERATING_MODE, m_forPreview ? "view" : "index");
+     df->set_property(Dijon::Filter::DJF_UDI, udi);
++    if (auto *external = dynamic_cast<MimeHandlerExec *>(df))
++        external->setFilterBudget(&m_uncomp->budget());
+ 
+     df->set_docsize(docsize);
+     // Don't process init errors here: doing it later allows indexing
+@@ -277,7 +290,9 @@ FileInterner::FileInterner(const string &data, RclConfig *cnf,
+ {
+     LOGDEB0("FileInterner::FileInterner(data)\n");
+     initcommon(cnf, flags);
++    std::unique_ptr<Uncomp> state(m_uncomp);
+     init(data, cnf, flags, imime);
++    state.release();
+ }
+ 
+ void FileInterner::init(const string &data, RclConfig *, int, const string& imime)
+@@ -298,7 +313,8 @@ void FileInterner::init(const string &data, RclConfig *, int, const string& imim
+         return;
+     }
+     df->set_property(Dijon::Filter::OPERATING_MODE, m_forPreview ? "view" : "index");
+-
++    if (auto *external = dynamic_cast<MimeHandlerExec *>(df))
++        external->setFilterBudget(&m_uncomp->budget());
+     df->set_docsize(data.length());
+     if (df->is_data_input_ok(Dijon::Filter::DOCUMENT_STRING)) {
+         (void)df->set_document_string(m_mimetype, data);
+@@ -322,7 +338,6 @@ void FileInterner::initcommon(RclConfig *cnf, int flags)
+ {
+     m_cfg = cnf;
+     m_forPreview = ((flags & FIF_forPreview) != 0);
+-    m_uncomp = new Uncomp(m_forPreview);
+     // Initialize handler stack.
+     m_handlers.reserve(MAXHANDLERS);
+     for (unsigned int i = 0; i < MAXHANDLERS; i++)
+@@ -331,21 +346,28 @@ void FileInterner::initcommon(RclConfig *cnf, int flags)
+     m_noxattrs = false;
+     m_cfg->getConfParam("noxattrfields", &m_noxattrs);
+     m_direct = false;
++    // Keep extraction state behind the existing private pointer.
++    auto state = std::make_unique<Uncomp>(m_forPreview);
++    state->budget().start(cnf);
++    m_uncomp = state.release();
+ }
+ 
+ FileInterner::FileInterner(const Rcl::Doc& idoc, RclConfig *cnf, int flags)
+ {
+     LOGDEB0("FileInterner::FileInterner(idoc)\n");
+     initcommon(cnf, flags);
++    std::unique_ptr<Uncomp> state(m_uncomp);
+ 
+     std::unique_ptr<DocFetcher> fetcher(docFetcherMake(cnf, idoc));
+     if (!fetcher) {
+         LOGERR("FileInterner:: no backend\n");
++        m_uncomp = nullptr;
+         return;
+     }
+     DocFetcher::RawDoc rawdoc;
+     if (!fetcher->fetch(cnf, idoc, rawdoc)) {
+         LOGERR("FileInterner:: fetcher failed\n");
++        m_uncomp = nullptr;
+         return;
+     }
+     switch (rawdoc.kind) {
+@@ -365,7 +387,7 @@ FileInterner::FileInterner(const Rcl::Doc& idoc, RclConfig *cnf, int flags)
+     default:
+         LOGERR("FileInterner::FileInterner(idoc): bad rawdoc kind ??\n");
+     }
+-    return;
++    state.release();
+ }
+ 
+ FileInterner::ErrorPossibleCause FileInterner::tryGetReason(RclConfig *cnf,
+@@ -400,9 +422,8 @@ bool FileInterner::makesig(RclConfig *cnf, const Rcl::Doc& idoc, string& sig)
+ 
+ FileInterner::~FileInterner()
+ {
+-    for (auto& entry: m_handlers) {
+-        returnMimeHandler(entry);
+-    }
++    while (!m_handlers.empty())
++        popHandler();
+     delete m_uncomp;
+     // m_tempfiles will take care of itself
+ }
+@@ -697,11 +718,11 @@ void FileInterner::popHandler()
+     if (m_handlers.empty())
+         return;
+     size_t i = m_handlers.size() - 1;
++    returnMimeHandler(m_handlers.back());
+     if (m_tmpflgs[i]) {
+         m_tempfiles.pop_back();
+         m_tmpflgs[i] = false;
+     }
+-    returnMimeHandler(m_handlers.back());
+     m_handlers.pop_back();
+ }
+ 
+@@ -727,24 +748,35 @@ int FileInterner::addHandler()
+         }
+     }
+ 
++    size_t depth = 1;
++    for (const auto& handler : m_handlers) {
++        const auto& attrs = handler->get_meta_data();
++        const auto part = attrs.find(cstr_dj_keyipath);
++        if (part != attrs.end() && !part->second.empty())
++            ++depth;
++    }
++    auto& budget = m_uncomp->budget();
++    budget.checkDepth(depth);
++    if (isdatapath) {
++        const auto output = docdata.find(cstr_dj_keycontent);
++        auto *worker = dynamic_cast<const MimeHandlerExecMultiple *>(m_handlers.back());
++        if (!worker || output == docdata.end() ||
++            !filterOutputFile(worker->filterDirectory(), output->second))
++            throw FilterLimit("filter output path is outside its private directory");
++        budget.consumeBytes(path_filesize(output->second));
++    }
++
+     // If we find a document of the target type (text/plain in
+     // general), we're done decoding. If we hit text/plain, we're done
+     // in any case
+-    if (!stringicmp(mimetype, m_targetMType) || 
+-        !stringicmp(mimetype, cstr_textplain)) {
++    if (!isdatapath && (!stringicmp(mimetype, m_targetMType) ||
++                        !stringicmp(mimetype, cstr_textplain))) {
+         m_reachedMType = mimetype;
+         LOGDEB1("FileInterner::addHandler: target reached\n");
+         return ADD_BREAK;
+     }
+ 
+     // We need to stack another handler. Check stack size
+-    if (m_handlers.size() >= MAXHANDLERS) {
+-        // Stack too big. Skip this and go on to check if there is
+-        // something else in the current back()
+-        LOGERR("FileInterner::addHandler: stack too high\n");
+-        return ADD_CONTINUE;
+-    }
+-
+     // We must not filter out HTML when it is an intermediate
+     // conversion format. We discriminate between e.g. an HTML email
+     // attachment (needs filtering) and a result of pdf conversion
+@@ -753,6 +785,10 @@ int FileInterner::addHandler()
+     // collectIpathAndMT).
+     string ipathel;
+     getKeyValue(docdata, cstr_dj_keyipath, ipathel);
++    // The limit counts actual nested documents, not format-conversion steps.
++    // The existing stack ceiling remains a backstop against conversion loops.
++    if (m_handlers.size() >= MAXHANDLERS)
++        throw FilterLimit("item handler-stack limit exceeded");
+     bool dofilter = !m_forPreview &&
+         (mimetype.compare(cstr_texthtml) || !ipathel.empty());
+     RecollFilter *newflt = getMimeHandler(mimetype, m_cfg, dofilter, m_fn);
+@@ -775,6 +811,8 @@ int FileInterner::addHandler()
+         if (it != docdata.end())
+             txt = &it->second;
+     }
++    if (auto *external = dynamic_cast<MimeHandlerExec *>(newflt))
++        external->setFilterBudget(&budget);
+     bool setres = false;
+     newflt->set_docsize(txt->length());
+     if (!isdatapath && newflt->is_data_input_ok(Dijon::Filter::DOCUMENT_STRING)) {
+@@ -820,7 +858,7 @@ void FileInterner::processNextDocError(Rcl::Doc &doc)
+            doc.mimetype << " " << m_reason << "\n");
+ }
+ 
+-FileInterner::Status FileInterner::internfile(Rcl::Doc& doc, const string& ipath)
++FileInterner::Status FileInterner::internfile(Rcl::Doc& doc, const string& ipath) try
+ {
+     LOGDEB("FileInterner::internfile. ipath [" << ipath << "]\n");
+ 
+@@ -855,7 +893,7 @@ FileInterner::Status FileInterner::internfile(Rcl::Doc& doc, const string& ipath
+     // security in the form of a maximum handler stack size.
+     int loop = 0;
+     while (!m_handlers.empty()) {
+-        CancelCheck::instance().checkCancel();
++        m_uncomp->budget().checkTime();
+         if (loop++ > 1000) {
+             LOGERR("FileInterner:: looping!\n");
+             return FIError;
+@@ -992,6 +1030,12 @@ breakloop:
+         return FIDone;
+     else 
+         return FIAgain;
++} catch (const FilterLimit& error) {
++    m_reason = string("RECFILTERROR LIMIT ") + error.what();
++    LOGERR("FileInterner: [" << m_fn << "] " << m_reason << "\n");
++    while (!m_handlers.empty())
++        popHandler();
++    return FIError;
+ }
+ 
+ bool FileInterner::tempFileForMT(TempFile& otemp, RclConfig* cnf, 
+@@ -1191,6 +1235,7 @@ bool FileInterner::maybeUncompressToTemp(TempFile& temp, const string& fn,
+     }
+ 
+     Uncomp uncomp;
++    uncomp.budget().start(cnf);
+     string uncomped;
+     if (!uncomp.uncompressfile(fn, ucmd, uncomped)) {
+         return false;
+diff --git a/src/internfile/mh_exec.cpp b/src/internfile/mh_exec.cpp
+index de99abb9199cc246106bc7920cbd08edd60a2e87..bd628f5b3f6f7f16f7335464b19a0a283dd64cde 100644
+--- a/src/internfile/mh_exec.cpp
++++ b/src/internfile/mh_exec.cpp
+@@ -31,37 +31,42 @@
+ #include "rclconfig.h"
+ #include "idxdiags.h"
+ #include "pathut.h"
++#include "rclutil.h"
++#include "filterbudget.h"
+ 
+ using namespace std;
+ 
+-MEAdv::MEAdv(int maxsecs) 
+-    : m_filtermaxseconds(maxsecs) 
++MEAdv::MEAdv(int maxsecs, FilterBudget *budget, bool countBytes)
++    : m_start(std::chrono::steady_clock::now()), m_budget(budget), m_countBytes(countBytes),
++      m_filtermaxseconds(maxsecs)
+ {
+-    m_start = time(0L);
+ }
+ void MEAdv::reset()
+ {
+-    m_start = time(0L);
++    m_start = std::chrono::steady_clock::now();
+     m_size = 0;
+ }
+ 
+ void MEAdv::newData(int n) 
+ {
+-    PRETEND_USE(n);
+     LOGDEB2("MHExec:newData(" << n << " total " << m_size << ")\n");
+-    if (m_filtermaxseconds > 0 && time(0L) - m_start > m_filtermaxseconds) {
++    if (m_budget) {
++        m_budget->checkTime();
++        if (m_countBytes)
++            m_budget->consumeBytes(n);
++    } else {
++        CancelCheck::instance().checkCancel();
++    }
++    if (m_filtermaxseconds > 0 &&
++        std::chrono::steady_clock::now() - m_start >= std::chrono::seconds(m_filtermaxseconds)) {
+         LOGERR("MimeHandlerExec: filter timeout (" << m_filtermaxseconds << " S)\n");
+         throw HandlerTimeout();
+     }
+-    if (m_maxkbs > 0 && (m_size + n)/1024 > m_maxkbs) {
++    if (m_maxkbs > 0 && m_size + n > std::int64_t(m_maxkbs) * 1024) {
+         LOGERR("MimeHandlerExec: max size reached (" << m_maxkbs << " KB)\n");
+         throw HandlerMaxSize();
+     }
+     m_size += n;
+-    // If a cancel request was set by the signal handler (or by us
+-    // just above), this will raise an exception. Another approach
+-    // would be to call ExeCmd::setCancel().
+-    CancelCheck::instance().checkCancel();
+ }
+ 
+ 
+@@ -117,7 +122,7 @@ bool MimeHandlerExec::set_document_file_impl(const std::string& mt, const std::s
+         }
+     }
+     
+-    m_fn = file_path;
++    m_fn = path_absolute(file_path);
+     m_havedoc = true;
+     return true;
+ }
+@@ -162,13 +167,22 @@ bool MimeHandlerExec::next_document()
+     // Execute command, store the output
+     string& output = m_metaData[cstr_dj_keycontent];
+     output.erase();
+-    ExecCmd mexec;
+-    MEAdv adv(m_filtermaxseconds);
++    TempDir work;
++    if (!work.ok()) {
++        m_reason = "RECFILTERROR WORKER could not create a private directory";
++        return false;
++    }
++    ExecCmd mexec(ExecCmd::EXF_FILTER);
++    configureFilterDirectory(mexec, work.dirname());
++    MEAdv adv(m_filtermaxseconds, m_filterBudget, true);
+     adv.setmaxkbs(m_maxkbs);
++    mexec.setTimeout(100);
+     mexec.setAdvise(&adv);
+     mexec.putenv("RECOLL_CONFDIR", m_config->getConfDir());
+     mexec.putenv(m_forPreview ? "RECOLL_FILTER_FORPREVIEW=yes" : "RECOLL_FILTER_FORPREVIEW=no");
+     mexec.setrlimit_as(m_filtermaxmbytes);
++    if (m_filterBudget)
++        mexec.setFileSizeLimit(m_filterBudget->bytes());
+     std::string errfile;
+     if (!m_config->getConfParam("handlerlogfilename", errfile)) {
+         // back compat
+@@ -181,14 +195,9 @@ bool MimeHandlerExec::next_document()
+     try {
+         status = mexec.doexec(cmd, myparams, 0, &output);
+     } catch (HandlerTimeout) {
+-        LOGERR("MimeHandlerExec: handler timeout\n" );
+-        status = 0x110f;
++        throw FilterLimit("external filter time limit exceeded");
+     } catch (HandlerMaxSize) {
+-        LOGERR("MimeHandlerExec: membermaxkbs " << m_maxkbs << " KB exceeded\n" );
+-        status = 0x110f;
+-    } catch (CancelExcept) {
+-        LOGERR("MimeHandlerExec: cancelled\n" );
+-        status = 0x110f;
++        throw FilterLimit("external filter output exceeds membermaxkbs");
+     }
+ 
+     if (status) {
+@@ -216,6 +225,8 @@ bool MimeHandlerExec::next_document()
+                 }
+             }
+         }
++        if (m_reason.empty())
++            m_reason = "RECFILTERROR WORKER external filter failed";
+         return false;
+     }
+ 
+diff --git a/src/internfile/mh_exec.h b/src/internfile/mh_exec.h
+index 7352a0f4710abbd8020cb648bc4ee29074114643..6eaa22019f7584a917eca174727a68f8b2fb1c81 100644
+--- a/src/internfile/mh_exec.h
++++ b/src/internfile/mh_exec.h
+@@ -20,12 +20,14 @@
+ #include <string>
+ #include <vector>
+ #include <cstdint>
++#include <chrono>
+ 
+ #include "mimehandler.h"
+ #include "execmd.h"
+ 
+ class HandlerTimeout {};
+ class HandlerMaxSize {};
++class FilterBudget;
+ 
+ /** 
+  * Turn external document into internal one by executing an external command.
+@@ -84,10 +86,12 @@ public:
+     
+     virtual bool next_document() override;
+     virtual bool skip_to_document(const std::string& ipath) override;
++    void setFilterBudget(FilterBudget *budget) { m_filterBudget = budget; }
+ 
+     virtual void clear_impl() override {
+         m_fn.erase(); 
+         m_ipath.erase();
++        m_filterBudget = nullptr;
+     }
+ 
+ protected:
+@@ -96,6 +100,7 @@ protected:
+ 
+     std::string m_fn;
+     std::string m_ipath;
++    FilterBudget *m_filterBudget{nullptr};
+     // md5 computation excluded by handler name: can't change after init
+     bool m_handlernomd5{false};
+     bool m_hnomd5init{false};
+@@ -123,9 +128,10 @@ private:
+ // command.
+ class MEAdv : public ExecCmdAdvise {
+ public:
+-    MEAdv(int maxsecs = 1200);
++    MEAdv(int maxsecs = 1200, FilterBudget *budget = nullptr, bool countBytes = false);
+     // Reset start time to now
+     void reset();
++    void setBudget(FilterBudget *budget) { m_budget = budget; }
+     void setmaxsecs(int maxsecs) {
+         m_filtermaxseconds = maxsecs;
+     }
+@@ -134,7 +140,9 @@ public:
+     }
+     void newData(int n);
+ private:
+-    time_t m_start;
++    std::chrono::steady_clock::time_point m_start;
++    FilterBudget *m_budget;
++    bool m_countBytes;
+     int m_filtermaxseconds{1200};
+     int64_t m_size{0};
+     int m_maxkbs{50000};
+diff --git a/src/internfile/mh_execm.cpp b/src/internfile/mh_execm.cpp
+index 1972a5545068747d225e0060cd41a44f876a6c24..5e309451c2546caa8fe67ecbf2c83ba99e4e4cca 100644
+--- a/src/internfile/mh_execm.cpp
++++ b/src/internfile/mh_execm.cpp
+@@ -20,6 +20,7 @@
+ #include <sys/types.h>
+ #include <iostream>
+ #include <sstream>
++#include <charconv>
+ 
+ #include "cstr.h"
+ #include "mh_execm.h"
+@@ -33,6 +34,7 @@
+ #include "idfile.h"
+ #include "rclutil.h"
+ #include "idxdiags.h"
++#include "filterbudget.h"
+ 
+ using namespace std;
+ 
+@@ -47,19 +49,34 @@ bool MimeHandlerExecMultiple::startCmd()
+     }
+ 
+     // Command name
+-    string cmd = params.front();
+-    
+-    m_membermaxkbs = 50000;
+-    m_config->getConfParam("membermaxkbs", &m_membermaxkbs);
+-    ostringstream oss;
+-    oss << "RECOLL_FILTER_MAXMEMBERKB=" << m_membermaxkbs;
+-    m_cmd.putenv(oss.str());
++    string cmd;
++    if (!ExecCmd::which(params.front(), cmd)) {
++        IdxDiags::theDiags().record(IdxDiags::MissingHelper, m_fn);
++        m_reason = string("RECFILTERROR HELPERNOTFOUND ") + params.front();
++        missingHelper = true;
++        whatHelper = m_reason;
++        return false;
++    }
++    m_work = std::make_unique<TempDir>();
++    if (!m_work->ok()) {
++        m_reason = "RECFILTERROR WORKER could not create a private directory";
++        return false;
++    }
++    configureFilterDirectory(m_cmd, m_work->dirname());
++    m_membermaxkbs = std::max(1, m_maxkbs);
++    m_cmd.putenv("RECOLL_FILTER_MAXMEMBERKB", std::to_string(m_membermaxkbs));
+ 
+     m_cmd.putenv("RECOLL_CONFDIR", m_config->getConfDir());
+     m_cmd.putenv(m_forPreview ? "RECOLL_FILTER_FORPREVIEW=yes" : "RECOLL_FILTER_FORPREVIEW=no");
+ 
+     m_cmd.setrlimit_as(m_filtermaxmbytes);
++    if (m_filterBudget)
++        m_cmd.setFileSizeLimit(m_filterBudget->bytes());
++    m_cmd.setTimeout(100);
+     m_adv.setmaxsecs(m_filtermaxseconds);
++    m_adv.setBudget(m_filterBudget);
++    // Account for document payloads in readDataElement, not protocol framing.
++    m_adv.setmaxkbs(0);
+     m_cmd.setAdvise(&m_adv);
+     std::string errfile;
+     if (!m_config->getConfParam("handlerlogfilename", errfile)) {
+@@ -73,11 +90,8 @@ bool MimeHandlerExecMultiple::startCmd()
+     // Build parameter list: delete cmd name
+     vector<string>myparams(params.begin() + 1, params.end());
+ 
+-    if (m_cmd.startExec(cmd, myparams, 1, 1) < 0) {
+-        IdxDiags::theDiags().record(IdxDiags::MissingHelper, m_fn);
+-        m_reason = string("RECFILTERROR HELPERNOTFOUND ") + cmd;
+-        missingHelper = true;
+-        whatHelper = cmd;
++    if (m_cmd.startExec(cmd, myparams, 1, 1) != 0) {
++        m_reason = "RECFILTERROR WORKER could not start external filter";
+         return false;
+     }
+     return true;
+@@ -124,6 +138,7 @@ bool MimeHandlerExecMultiple::readDataElement(string& name, string &data)
+     }
+ 
+     // We're expecting something like Name: len\n
++    rtrimstring(ibuf, "\r\n");
+     vector<string> tokens;
+     stringToTokens(ibuf, tokens);
+     if (tokens.size() != 2) {
+@@ -133,15 +148,28 @@ bool MimeHandlerExecMultiple::readDataElement(string& name, string &data)
+     vector<string>::iterator it = tokens.begin();
+     name = *it++;
+     string& slen = *it;
+-    int len;
+-    if (sscanf(slen.c_str(), "%d", &len) != 1) {
++    int len = 0;
++    auto parsed = std::from_chars(slen.data(), slen.data() + slen.size(), len);
++    if (parsed.ec != std::errc{} || parsed.ptr != slen.data() + slen.size() || len < 0) {
+         LOGERR("MHExecMultiple: bad line in filter output: [" << ibuf << "]\n");
+         return false;
+     }
+ 
+-    if (len / 1024 > m_membermaxkbs) {
+-        LOGERR("MHExecMultiple: data len > membermaxkbs\n");
+-        return false;
++    // EOF and error framing must still work when the item has used its
++    // allowance. Control values have their own small protocol bounds.
++    auto tag = name;
++    stringtolower(tag);
++    if (tag == "eofnext:" || tag == "eofnow:" || tag == "fileerror:" || tag == "subdocerror:") {
++        if (len != 0)
++            return false;
++    } else if (tag == "archiveentries:" || tag == "filtererror:") {
++        if (len > (tag == "archiveentries:" ? 10 : 4096))
++            return false;
++    } else {
++        if (len > std::int64_t(m_membermaxkbs) * 1024)
++            throw FilterLimit("external filter output exceeds membermaxkbs");
++        if (m_filterBudget)
++            m_filterBudget->consumeBytes(len);
+     }
+     
+     // Hack: check for 'Document:' and read directly the document data
+@@ -156,19 +184,8 @@ bool MimeHandlerExecMultiple::readDataElement(string& name, string &data)
+ 
+     // Read element data
+     datap->erase();
+-    try {
+-        if (len > 0 && m_cmd.receive(*datap, len) != len) {
+-            LOGERR("MHExecMultiple: expected " << len << " data bytes, got " << datap->size()<<"\n");
+-            return false;
+-        }
+-    } catch (HandlerTimeout) {
+-        LOGERR("MimeHandlerExecMultiple: handler timeout\n" );
+-        return false;
+-    } catch (HandlerMaxSize) {
+-        LOGERR("MimeHandlerExecMultiple: membermaxkbs " << m_maxkbs << " KB exceeded\n" );
+-        return false;
+-    } catch (CancelExcept) {
+-        LOGERR("MimeHandlerExecMultiple: cancelled\n" );
++    if (len > 0 && m_cmd.receive(*datap, len) != len) {
++        LOGERR("MHExecMultiple: expected " << len << " data bytes, got " << datap->size()<<"\n");
+         return false;
+     }
+ 
+@@ -178,6 +195,27 @@ bool MimeHandlerExecMultiple::readDataElement(string& name, string &data)
+ }
+ 
+ bool MimeHandlerExecMultiple::next_document()
++{
++    try {
++        return readDocument();
++    } catch (HandlerTimeout) {
++        m_cmd.zapChild();
++        throw FilterLimit("external filter time limit exceeded");
++    } catch (...) {
++        m_cmd.zapChild();
++        throw;
++    }
++}
++
++void MimeHandlerExecMultiple::clear_impl()
++{
++    m_cmd.zapChild();
++    m_cmd.setAdvise(nullptr);
++    m_work.reset();
++    MimeHandlerExec::clear_impl();
++}
++
++bool MimeHandlerExecMultiple::readDocument()
+ {
+     LOGDEB("MimeHandlerExecMultiple::next_document(): [" << m_fn << "]\n");
+     if (m_havedoc == false)
+@@ -226,15 +264,21 @@ bool MimeHandlerExecMultiple::next_document()
+         obuf << "dflincs: " << m_dfltInputCharset.length() << "\n" << m_dfltInputCharset;
+     }
+     obuf << "mimetype: " << m_mimeType.length() << "\n" << m_mimeType;
++    if (m_filterBudget) {
++        auto bytes = std::to_string(m_filterBudget->bytes());
++        auto entries = std::to_string(m_filterBudget->entries());
++        obuf << "budgetbytes: " << bytes.size() << "\n" << bytes;
++        obuf << "budgetentries: " << entries.size() << "\n" << entries;
++    }
+     obuf << "\n";
+-    if (m_cmd.send(obuf.str()) < 0) {
++    m_adv.reset();
++    auto request = obuf.str();
++    if (m_cmd.send(request) != int(request.size())) {
+         m_cmd.zapChild();
+-        LOGERR("MHExecMultiple: send error\n");
++        m_reason = "RECFILTERROR WORKER could not send extraction request";
+         return false;
+     }
+ 
+-    m_adv.reset();
+-
+     // Read answer (multiple elements)
+     LOGDEB1("MHExecMultiple: reading answer\n");
+     bool eofnext_received = false;
+@@ -246,18 +290,10 @@ bool MimeHandlerExecMultiple::next_document()
+     string charset;
+     for (int loop=0;;loop++) {
+         string name, data;
+-        try {
+-            if (!readDataElement(name, data)) {
+-                m_cmd.zapChild();
+-                return false;
+-            }
+-        } catch (HandlerTimeout) {
+-            LOGINFO("MHExecMultiple: timeout\n");
+-            m_cmd.zapChild();
+-            return false;
+-        } catch (CancelExcept) {
+-            LOGINFO("MHExecMultiple: interrupt\n");
++        if (!readDataElement(name, data)) {
+             m_cmd.zapChild();
++            if (m_reason.empty())
++                m_reason = "RECFILTERROR WORKER invalid or incomplete filter response";
+             return false;
+         }
+         if (name.empty())
+@@ -283,6 +319,16 @@ bool MimeHandlerExecMultiple::next_document()
+         } else if (!stringlowercmp("mimetype:", name)) {
+             mtype = data;
+             LOGDEB0("MHExecMultiple: got mimetype [" << data << "]\n");
++        } else if (!stringlowercmp("archiveentries:", name)) {
++            int count = 0;
++            auto result = std::from_chars(data.data(), data.data() + data.size(), count);
++            if (result.ec != std::errc{} || result.ptr != data.data() + data.size() || count < 0)
++                throw FilterLimit("invalid archive entry count");
++            if (m_filterBudget)
++                m_filterBudget->consumeEntries(count);
++            m_archiveCounted = true;
++        } else if (!stringlowercmp("filtererror:", name)) {
++            m_reason = "RECFILTERROR EXTRACT " + data;
+         } else {
+             string nm = stringtolower((const string&)name);
+             trimstring(nm, ":");
+@@ -292,18 +338,24 @@ bool MimeHandlerExecMultiple::next_document()
+         if (loop == 200) {
+             // ?? 
+             LOGERR("MHExecMultiple: handler sent more than 200 attributes\n");
+-            return false;
++            throw FilterLimit("external filter response has too many attributes");
+         }
+     }
+     
+     if (eofnow_received || fileerror_received) {
+         // No more docs
+         m_havedoc = false;
++        if (fileerror_received && m_reason.empty())
++            m_reason = "RECFILTERROR EXTRACT external filter could not open the item";
+         return false;
+     }
+     if (subdocerror_received) {
++        if (m_reason.empty())
++            m_reason = "RECFILTERROR EXTRACT external filter could not read the member";
+         return false;
+     }
++    if (!m_archiveCounted && !ipath.empty() && m_filterBudget)
++        m_filterBudget->consumeEntries(1);
+ 
+     // It used to be that eof could be signalled just by an empty document, but
+     // this was wrong. Empty documents can be found ie in zip files and should 
+diff --git a/src/internfile/mh_execm.h b/src/internfile/mh_execm.h
+index 0eb02ae97b3f10045f0e8b95caee989769f75d5d..a29308f62fde7913cde186d60661b252ab4a54f5 100644
+--- a/src/internfile/mh_execm.h
++++ b/src/internfile/mh_execm.h
+@@ -19,6 +19,7 @@
+ 
+ #include "mh_exec.h"
+ #include "execmd.h"
++#include "rclutil.h"
+ 
+ /** 
+  * Turn external document into internal one by executing an external filter.
+@@ -98,7 +99,8 @@ text/plainData: 10
+ class MimeHandlerExecMultiple : public MimeHandlerExec {
+     /////////
+     // Things not reset by "clear()", additionally to those in MimeHandlerExec
+-    ExecCmd  m_cmd;
++    std::unique_ptr<TempDir> m_work;
++    ExecCmd  m_cmd{ExecCmd::EXF_FILTER};
+     /////// End un-cleared stuff.
+ 
+  public:
+@@ -111,21 +113,26 @@ class MimeHandlerExecMultiple : public MimeHandlerExec {
+     MimeHandlerExecMultiple& operator=(const MimeHandlerExecMultiple&) = delete;
+ 
+     virtual bool next_document() override;
+-
+-    // skip_to and clear inherited from MimeHandlerExec
++    virtual void clear_impl() override;
++    std::string filterDirectory() const {
++        return m_work ? m_work->dirname() : "";
++    }
+ 
+ protected:
+         // This is the only 2nd-level derived handler class. Use call-super.
+     virtual bool set_document_file_impl(const std::string& mt,
+                                         const std::string &file_path) override {
+         m_filefirst = true;
++        m_archiveCounted = false;
+         return MimeHandlerExec::set_document_file_impl(mt, file_path);
+     }
+ 
+ private:
+     bool startCmd();
++    bool readDocument();
+     bool readDataElement(std::string& name, std::string& data);
+     bool m_filefirst;
++    bool m_archiveCounted{false};
+     int  m_membermaxkbs;
+     MEAdv m_adv;
+ };
+diff --git a/src/internfile/uncomp.cpp b/src/internfile/uncomp.cpp
+index 0f0bdcb4ffcddf225016a10c8cb3bad12ba1cec8..4495bb94bd2c3aedb3ae3e05990fa5bb05ec06ca 100644
+--- a/src/internfile/uncomp.cpp
++++ b/src/internfile/uncomp.cpp
+@@ -28,6 +28,8 @@
+ #include "smallut.h"
+ #include "execmd.h"
+ #include "pathut.h"
++#include "filterbudget.h"
++#include "mh_exec.h"
+ 
+ using std::map;
+ using std::string;
+@@ -44,9 +46,19 @@ Uncomp::Uncomp(bool docache)
+ bool Uncomp::uncompressfile(const string& ifn, 
+                             const vector<string>& cmdv, string& tfile)
+ {
++    m_error = "RECFILTERROR EXTRACT decompression failed";
+     if (m_docache) {
+         std::unique_lock<std::mutex> lock(o_cache.m_lock);
+-        if (!o_cache.m_srcpath.compare(ifn)) {
++        if (!o_cache.m_srcpath.compare(ifn) && o_cache.m_dir &&
++            filterOutputFile(o_cache.m_dir->dirname(), o_cache.m_tfile)) {
++            try {
++                m_budget.checkTime();
++                m_budget.consumeBytes(path_filesize(o_cache.m_tfile));
++                m_budget.consumeEntries(1);
++            } catch (const FilterLimit& error) {
++                m_error = string("RECFILTERROR LIMIT ") + error.what();
++                return false;
++            }
+             m_dir = o_cache.m_dir;
+             m_tfile = tfile = o_cache.m_tfile;
+             m_srcpath = ifn;
+@@ -106,7 +118,7 @@ bool Uncomp::uncompressfile(const string& ifn,
+     ++it;
+     vector<string> args;
+     map<char, string> subs;
+-    subs['f'] = ifn;
++    subs['f'] = path_absolute(ifn);
+     subs['t'] = m_dir->dirname();
+     for (; it != cmdv.end(); it++) {
+         string ns;
+@@ -115,18 +127,67 @@ bool Uncomp::uncompressfile(const string& ifn,
+     }
+ 
+     // Execute command and retrieve output file name, check that it exists
+-    ExecCmd ex;
+-    int status = ex.doexec(cmd, args, nullptr, &tfile);
++    ExecCmd ex(ExecCmd::EXF_FILTER);
++    configureFilterDirectory(ex, m_dir->dirname());
++    ex.setTimeout(100);
++    const auto bytes = std::min(m_budget.bytes(), std::int64_t(m_budget.memberKbytes()) * 1024);
++    ex.putenv("RECOLL_FILTER_BUDGETBYTES", std::to_string(bytes));
++    ex.putenv("RECOLL_FILTER_MAXMEMBERKB", std::to_string(m_budget.memberKbytes()));
++    ex.setFileSizeLimit(bytes);
++    MEAdv advise(0, &m_budget);
++    advise.setmaxkbs(128);
++    ex.setAdvise(&advise);
++    int status = -1;
++    try {
++        m_budget.checkTime();
++        status = ex.doexec(cmd, args, nullptr, &tfile);
++        if (status != 0 && tfile.rfind("RECFILTERROR LIMIT ", 0) == 0) {
++            rtrimstring(tfile, "\n\r");
++            m_error = tfile;
++        }
++#ifndef _WIN32
++        else if (status != 0) {
++            // A Unix decompressor may have hit RLIMIT_FSIZE through a shell
++            // that returns a generic exit code. Check only its own scratch.
++            PathDirContents output(m_dir->dirname());
++            if (output.opendir()) {
++                while (output.readdir() != nullptr) {
++                    PathStat entry;
++                    if (output.filepropsat(&entry, false) == 0 &&
++                        entry.pst_type == PathStat::PST_REGULAR && entry.pst_size >= bytes) {
++                        m_error = "RECFILTERROR LIMIT decompressor reached the expanded-byte limit";
++                        break;
++                    }
++                }
++            }
++        }
++#endif
++        if (status == 0) {
++            rtrimstring(tfile, "\n\r");
++            if (!filterOutputFile(m_dir->dirname(), tfile))
++                throw FilterLimit("decompressor output path is outside its private directory");
++            auto size = path_filesize(tfile);
++            if (size < 0 || size > bytes)
++                throw FilterLimit("decompressed output exceeds expanded-byte limit");
++            m_budget.consumeBytes(size);
++            m_budget.consumeEntries(1);
++        }
++    } catch (const FilterLimit& error) {
++        m_error = string("RECFILTERROR LIMIT ") + error.what();
++        status = -1;
++    } catch (HandlerMaxSize) {
++        m_error = "RECFILTERROR LIMIT invalid decompressor output path";
++        status = -1;
++    }
+     if (status || tfile.empty()) {
+         LOGERR("uncompressfile: doexec: " << cmd << " " <<
+                stringsToString(args) << " failed for [" <<
+-               ifn << "] status 0x" << status << "\n");
++               ifn << "] " << m_error << " status " << status << "\n");
+         if (!m_dir->wipe()) {
+             LOGERR("uncompressfile: wipedir failed\n");
+         }
+         return false;
+     }
+-    rtrimstring(tfile, "\n\r");
+     m_tfile = tfile;
+     m_srcpath = ifn;
+     return true;
+@@ -136,7 +197,7 @@ Uncomp::~Uncomp()
+ {
+     LOGDEB0("Uncomp::~Uncomp: m_docache: " << m_docache << " m_dir " <<
+             (m_dir?m_dir->dirname():"(null)") << "\n");
+-    if (m_docache) {
++    if (m_docache && !m_srcpath.empty()) {
+         std::unique_lock<std::mutex> lock(o_cache.m_lock);
+         delete o_cache.m_dir;
+         o_cache.m_dir = m_dir;
+diff --git a/src/internfile/uncomp.h b/src/internfile/uncomp.h
+index eb41b6b6ba64bca9a5ca93d42b401d4803984113..908a81adc22be165f2c8b5155dab4290ee5375be 100644
+--- a/src/internfile/uncomp.h
++++ b/src/internfile/uncomp.h
+@@ -23,6 +23,7 @@
+ 
+ #include "pathut.h"
+ #include "rclutil.h"
++#include "filterbudget.h"
+ 
+ /// Uncompression script interface.
+ class Uncomp {
+@@ -40,12 +41,16 @@ public:
+     bool uncompressfile(const std::string& ifn, 
+                         const std::vector<std::string>& cmdv,
+                         std::string& tfile);
++    FilterBudget& budget() { return m_budget; }
++    const std::string& getError() const { return m_error; }
+     static void clearcache();
+     
+ private:
+     TempDir *m_dir{0};
+     std::string   m_tfile;
+     std::string   m_srcpath;
++    std::string m_error;
++    FilterBudget m_budget;
+     bool m_docache;
+ 
+     class UncompCache {
+diff --git a/src/meson.build b/src/meson.build
+index 9c18bb5e8e5a5308ed9ee1bda0114a2e9e1bfe5b..675c226f82156f843e7fb87a72a2569397ee6062 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -109,6 +109,7 @@ if host_machine.system() == 'windows'
+     defineslist += '-D__WIN32__'
+     librecolldeps += cpp.find_library('Shlwapi', required: true)
+     librecolldeps += cpp.find_library('Pathcch', required: true)
++    librecolldeps += cpp.find_library('Advapi32', required: true)
+ endif
+ 
+ if get_option('ext4-birthtime')
+diff --git a/src/sampleconf/recoll.conf b/src/sampleconf/recoll.conf
+index cd4b670613542234ead66befa718f96742af866f..318944c6fda0bada8eef21370d9ffa232ab3a6e5 100644
+--- a/src/sampleconf/recoll.conf
++++ b/src/sampleconf/recoll.conf
+@@ -698,11 +698,17 @@ idxflushmb = 100
+ 
+ # <var name="filtermaxseconds" type="int">
+ # 
+-# <brief>Maximum external filter execution time in seconds.</brief><descr>Default 1200
++# <brief>Maximum external filter and cumulative item extraction time in seconds.</brief><descr>Default 1200
+ # (20mn). Set to 0 for no limit. This is mainly to avoid infinite loops in postscript files
+ # (loop.ps)</descr></var>
+ filtermaxseconds = 1200
+ 
++# These limits apply across the external filters of one top-level item.
++# Archive entry counts include directory entries and skipped names.
++filtermaxexpandedkbs = 524288
++filtermaxentries = 10000
++filtermaxdepth = 20
++
+ # <var name="filtermaxmbytes" type="int">
+ # 
+ # <brief>Linux: maximum virtual memory space for filter processes (setrlimit(RLIMIT_AS)), in
+diff --git a/src/utils/cancelcheck.h b/src/utils/cancelcheck.h
+index 053ea1d94a691dac68d6542bba1831bedb3fd50e..831f3b3f4a78ec6102bd7c949409ac6452490bad 100644
+--- a/src/utils/cancelcheck.h
++++ b/src/utils/cancelcheck.h
+@@ -17,6 +17,8 @@
+ #ifndef _CANCELCHECK_H_INCLUDED_
+ #define _CANCELCHECK_H_INCLUDED_
+ 
++#include <atomic>
++
+ /**
+  * Common cancel checking mechanism
+  *
+@@ -40,16 +42,16 @@ class CancelCheck {
+ public:
+     static CancelCheck& instance();
+     void setCancel(bool on = true) {
+-        cancelRequested = on;
++        cancelRequested.store(on, std::memory_order_relaxed);
+     }
+     void checkCancel() {
+-        if (cancelRequested) {
++        if (cancelState()) {
+             throw CancelExcept();
+         }
+     }
+-    bool cancelState() {return cancelRequested;}
++    bool cancelState() const { return cancelRequested.load(std::memory_order_relaxed); }
+ private:
+-    bool cancelRequested;
++    std::atomic<bool> cancelRequested;
+ 
+     CancelCheck() : cancelRequested(false) {}
+     CancelCheck& operator=(CancelCheck&);
+diff --git a/src/utils/execmd.cpp b/src/utils/execmd.cpp
+index 5033b01136549177cdd175a2415b754d8e323947..aa894e3ca69dd7a3cb3ad980d02f8e5176d5a8c0 100644
+--- a/src/utils/execmd.cpp
++++ b/src/utils/execmd.cpp
+@@ -33,6 +33,7 @@
+ #include <sys/resource.h>
+ #endif
+ #include <fcntl.h>
++#include <poll.h>
+ #include <errno.h>
+ #include <signal.h>
+ #include <time.h>
+@@ -87,8 +88,10 @@ public:
+     int              m_killTimeoutMs{2000};
+ #ifdef HAVE_SETRLIMIT
+     rlim_t           m_rlimit_as_bytes{0};
++    std::int64_t     m_file_size_limit{-1};
+ #endif
+     string           m_stderrFile;
++    string           m_workDir;
+     // Pipe for data going to the command
+     int              m_pipein[2]{-1,-1};
+     std::shared_ptr<NetconCli> m_tocmd;
+@@ -142,6 +145,18 @@ void ExecCmd::setStderr(const std::string& stderrFile)
+ {
+     m->m_stderrFile = stderrFile;
+ }
++void ExecCmd::setWorkDir(const string& directory)
++{
++    m->m_workDir = directory;
++}
++void ExecCmd::setFileSizeLimit(std::int64_t bytes)
++{
++#ifdef HAVE_SETRLIMIT
++    m->m_file_size_limit = bytes;
++#else
++    PRETEND_USE(bytes);
++#endif
++}
+ pid_t ExecCmd::getChildPid()
+ {
+     return m->m_pid;
+@@ -273,7 +288,13 @@ public:
+         // not exist. Not too sure what causes this, but the previous code
+         // definitely tried to call killpg(-1,) from time to time.
+         pid_t grp;
+-        if (m_parent->m_pid > 0 && (grp = getpgid(m_parent->m_pid)) > 0) {
++        if (m_parent->m_pid > 0 && (m_parent->m_flags & ExecCmd::EXF_FILTER)) {
++            // The leader is still ours to reap. Signal the group before its
++            // numeric ID can be reused, even if the leader exited first.
++            if (killpg(m_parent->m_pid, SIGKILL) < 0 && errno == ESRCH)
++                kill(m_parent->m_pid, SIGKILL);
++            while (waitpid(m_parent->m_pid, nullptr, 0) < 0 && errno == EINTR) {}
++        } else if (m_parent->m_pid > 0 && (grp = getpgid(m_parent->m_pid)) > 0) {
+             // If the child is not in its own process group (EXF_NOSETPG, or
+             // setpgid() failed in both parent and child), killpg() would
+             // signal our own process group, including this process. In that
+@@ -352,6 +373,8 @@ ExecCmd::~ExecCmd()
+ inline void ExecCmd::Internal::dochild(const string& cmd, const char **argv, const char **envv,
+                                        bool has_input, bool has_output)
+ {
++    if (!m_workDir.empty() && chdir(m_workDir.c_str()) != 0)
++        _exit(126);
+     // Start our own process group
+     if (!(m_flags & EXF_NOSETPG) && setpgid(0, 0)) {
+         LOGINFO("ExecCmd::DOCHILD: setpgid(0, 0) failed: errno " << errno << "\n");
+@@ -376,6 +399,12 @@ inline void ExecCmd::Internal::dochild(const string& cmd, const char **argv, con
+     sigprocmask(SIG_UNBLOCK, &sset, nullptr);
+ 
+ #ifdef HAVE_SETRLIMIT
++    if (m_file_size_limit >= 0) {
++        rlim_t bytes = static_cast<rlim_t>(m_file_size_limit);
++        struct rlimit limit{bytes, bytes};
++        if (setrlimit(RLIMIT_FSIZE, &limit))
++            _exit(126);
++    }
+ #if defined RLIMIT_AS || defined RLIMIT_VMEM || defined RLIMIT_DATA
+     if (m_rlimit_as_bytes > 0) {
+         struct rlimit ram_limit = {
+@@ -560,11 +589,13 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
+         free(envv);
+         return 127 << 8;
+     }
++    if (!m->m_workDir.empty())
++        exe = path_absolute(exe);
+ //////////////////////////////// End vfork child prepare section.
+ 
+ #if HAVE_POSIX_SPAWN && USE_POSIX_SPAWN
+     // Note that posix_spawn provides no way to setrlimit() the child.
+-    {
++    if (m->m_workDir.empty() && !(m->m_flags & EXF_FILTER)) {
+         posix_spawnattr_t attrs;
+         posix_spawnattr_init(&attrs);
+         short flags;
+@@ -634,9 +665,9 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
+             free(envv);
+             return -1;
+         }
+-    }
+-
+-#else
++    } else
++#endif
++    {
+     if (Internal::o_useVfork) {
+         LOGDEB1("using VFORK\n");
+         m->m_pid = vfork();
+@@ -658,7 +689,7 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
+         // dochild does not return. Just in case...
+         _exit(1);
+     }
+-#endif
++    }
+ 
+     // Father process
+ 
+@@ -683,6 +714,11 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
+     if (has_input) {
+         close(m->m_pipein[0]);
+         m->m_pipein[0] = -1;
++        if (m->m_flags & EXF_FILTER) {
++            auto flags = fcntl(m->m_pipein[1], F_GETFL);
++            if (flags < 0 || fcntl(m->m_pipein[1], F_SETFL, flags | O_NONBLOCK) < 0)
++                return -1;
++        }
+         m->m_tocmd = std::make_shared<NetconCli>();
+         m->m_tocmd->setconn(m->m_pipein[1]);
+     }
+@@ -869,7 +905,20 @@ int ExecCmd::send(const string& data)
+         if (m->m_killRequest) {
+             break;
+         }
+-        int n = con->send(data.c_str() + nwritten, data.length() - nwritten);
++        int n;
++        if (m->m_flags & EXF_FILTER) {
++            n = write(m->m_pipein[1], data.data() + nwritten, data.size() - nwritten);
++            if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
++                if (m->m_advise)
++                    m->m_advise->newData(0);
++                pollfd ready{m->m_pipein[1], POLLOUT, 0};
++                if (poll(&ready, 1, m->m_timeoutMs) < 0 && errno != EINTR)
++                    return -1;
++                continue;
++            }
++        } else {
++            n = con->send(data.c_str() + nwritten, data.length() - nwritten);
++        }
+         if (n <= 0) {
+             LOGERR("ExecCmd::send: send failed\n");
+             return -1;
+@@ -895,13 +944,21 @@ int ExecCmd::receive(string& data, int cnt)
+             break;
+         }
+         int toread = cnt > 0 ? MIN(cnt - ntot, BS) : BS;
+-        int n = con->receive(buf, toread);
++        auto *advise = (m->m_flags & EXF_FILTER) ? m->m_advise : nullptr;
++        int seconds = advise ? std::max(1, m->m_timeoutMs / 1000) : -1;
++        int n = con->receive(buf, toread, seconds);
+         if (n < 0) {
++            if (advise && con->timedout()) {
++                advise->newData(0);
++                continue;
++            }
+             LOGERR("ExecCmd::receive: error\n");
+             return -1;
+         } else if (n > 0) {
+             ntot += n;
+             data.append(buf, n);
++            if (advise)
++                advise->newData(n);
+         } else {
+             LOGDEB("ExecCmd::receive: got 0\n");
+             break;
+@@ -1003,6 +1060,24 @@ int ExecCmd::wait()
+     ExecCmdRsrc e(m);
+     int status = -1;
+     if (!m->m_killRequest && m->m_pid > 0) {
++        if (m->m_flags & EXF_FILTER) {
++            for (;;) {
++                siginfo_t info{};
++                int result = waitid(P_PID, m->m_pid, &info, WEXITED | WNOHANG | WNOWAIT);
++                if (result < 0 && errno != EINTR)
++                    return -1;
++                if (result == 0 && info.si_pid) {
++                    // Stop any remaining grandchildren before reaping the leader.
++                    killpg(m->m_pid, SIGKILL);
++                    if (waitpid(m->m_pid, &status, 0) == m->m_pid)
++                        m->m_pid = -1;
++                    return status;
++                }
++                if (m->m_advise)
++                    m->m_advise->newData(0);
++                millisleep(20);
++            }
++        }
+         if (waitpid(m->m_pid, &status, 0) < 0) {
+             LOGSYSERR("ExecCmd::wait", "waitpid", "");
+             status = -1;
+diff --git a/src/utils/execmd.h b/src/utils/execmd.h
+index 1c0dc887a0df37156a2622f90368d65a8437388f..c4a18b797c2e885fb94154472013be478aba1c34 100644
+--- a/src/utils/execmd.h
++++ b/src/utils/execmd.h
+@@ -20,6 +20,7 @@
+ #include <string>
+ #include <vector>
+ #include <stack>
++#include <cstdint>
+ #include <sys/types.h>
+ 
+ #ifdef _MSC_VER
+@@ -90,6 +91,11 @@ public:
+     void putenv(const std::string& envassign);
+     void putenv(const std::string& name, const std::string& value);
+ 
++    /** Set the child working directory without changing the parent's directory. */
++    void setWorkDir(const std::string& directory);
++    /** Bound individual scratch files written by a Unix child. */
++    void setFileSizeLimit(std::int64_t bytes);
++
+     /**
+      * Try to set a limit on child process vm size. This will use
+      * setrlimit() and RLIMIT_AS/VMEM if available.
+@@ -227,6 +233,8 @@ public:
+                   // Windows only: show maximized
+                   EXF_MAXIMIZED = 0x2,
+                   EXF_NOSETPG = 0x4,
++                  // Own the filter's descendants until the command is cleaned up.
++                  EXF_FILTER = 0x8,
+                  };
+     ExecCmd(int flags = 0);
+     ~ExecCmd();
+diff --git a/src/utils/wipedir.cpp b/src/utils/wipedir.cpp
+index 9253f7fd78d08c8d20dc06bdd13d3a6ee120813a..546c5d021abc31dd29ccd69511bae78d6845b19e 100644
+--- a/src/utils/wipedir.cpp
++++ b/src/utils/wipedir.cpp
+@@ -65,6 +65,14 @@ int wipedir(const std::string& dir, bool selfalso, bool recurse)
+             }
+         } else {
+             if (!path_unlink(fn)) {
++#ifdef _WIN32
++                // A directory junction must be removed as an entry, never
++                // traversed. path_fileprops with no follow sees reparse points.
++                PathStat entry;
++                if (path_fileprops(fn, &entry, false) == 0 &&
++                    entry.pst_type == PathStat::PST_SYMLINK && path_rmdir(fn))
++                    continue;
++#endif
+                 LOGSYSERR("wipedir", "unlink", fn);
+                 goto out;
+             }
+diff --git a/src/windows/execmd_w.cpp b/src/windows/execmd_w.cpp
+index 4ed6a28738ba5f3df2a7ba11e51b472922b40c05..fb6e98bfbf669ee38d83b97a5eb5039ecf9429c6 100644
+--- a/src/windows/execmd_w.cpp
++++ b/src/windows/execmd_w.cpp
+@@ -135,6 +135,12 @@ static wchar_t *mergeEnvironment(const std::unordered_map<string, string>& adden
+ 
+     // Merge our values
+     for (const auto& [nm, val] : addenv) {
++        for (auto entry = envirmap.begin(); entry != envirmap.end();) {
++            if (stringlowercmp(entry->first, nm) == 0)
++                entry = envirmap.erase(entry);
++            else
++                ++entry;
++        }
+         envirmap[nm] = val;
+     }
+ 
+@@ -290,6 +296,8 @@ public:
+     size_t m_bufoffs;    // Pointer to current 1st byte of useful data
+     bool             m_killRequest;
+     string           m_stderrFile;
++    string           m_workDir;
++    HANDLE           m_job{NULL};
+     HANDLE           m_hOutputRead;
+     HANDLE           m_hInputWrite;
+     OVERLAPPED       m_oOutputRead;
+@@ -303,6 +311,7 @@ public:
+         m_buf.resize(0);
+         m_bufoffs = 0;
+         m_killRequest = false;
++        m_job = NULL;
+         m_hOutputRead = NULL;
+         m_hInputWrite = NULL;
+         memset(&m_oOutputRead, 0, sizeof(m_oOutputRead));
+@@ -390,7 +399,28 @@ public:
+         if (m_parent->m_oInputWrite.hEvent)
+             CloseHandle(m_parent->m_oInputWrite.hEvent);
+ 
+-        if (m_parent->m_piProcInfo.hProcess) {
++        if (m_parent->m_job) {
++            if (!TerminateJobObject(m_parent->m_job, 0xffff))
++                printError("ExecCmd: TerminateJobObject");
++            // Wait for descendants to release files before their directory
++            // is removed. Closing the job is the kill-on-close fallback.
++            for (int attempt = 0; attempt < 250; ++attempt) {
++                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
++                if (!QueryInformationJobObject(m_parent->m_job, JobObjectBasicAccountingInformation,
++                                               &accounting, sizeof(accounting), NULL)) {
++                    printError("ExecCmd: QueryInformationJobObject");
++                    break;
++                }
++                if (accounting.ActiveProcesses == 0)
++                    break;
++                Sleep(20);
++            }
++            CloseHandle(m_parent->m_job);
++            if (m_parent->m_piProcInfo.hProcess) {
++                WaitForSingleObject(m_parent->m_piProcInfo.hProcess, 5000);
++                CloseHandle(m_parent->m_piProcInfo.hProcess);
++            }
++        } else if (m_parent->m_piProcInfo.hProcess) {
+             BOOL bSuccess = sendIntr(m_parent->m_piProcInfo.dwProcessId);
+             if (bSuccess) {
+                 // Give it a chance, then terminate
+@@ -509,6 +539,13 @@ void ExecCmd::setStderr(const std::string& stderrFile)
+ {
+     m->m_stderrFile = stderrFile;
+ }
++void ExecCmd::setWorkDir(const string& directory)
++{
++    m->m_workDir = directory;
++}
++void ExecCmd::setFileSizeLimit(std::int64_t)
++{
++}
+ 
+ pid_t ExecCmd::getChildPid()
+ {
+@@ -766,6 +803,21 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
+ 
+     // Arm clean up. This will be disabled before a success return.
+     ExecCmdRsrc cleaner(this->m);
++
++    if (m->m_flags & EXF_FILTER) {
++        m->m_job = CreateJobObjectW(NULL, NULL);
++        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
++        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
++        if (m->m_rlimit_as_mbytes > 0) {
++            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
++            limits.JobMemoryLimit = SIZE_T(m->m_rlimit_as_mbytes) * 1024 * 1024;
++        }
++        if (!m->m_job ||
++            !SetInformationJobObject(m->m_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
++            printError("ExecCmd: configure filter job");
++            return -1;
++        }
++    }
+     
+     string cmdline = argvToCmdLine(cmd, args);
+ 
+@@ -805,9 +857,12 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
+ 
+     wchar_t *envir = mergeEnvironment(m->m_env);
+     int flags = CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
++    if (m->m_job)
++        flags |= CREATE_SUSPENDED;
+     // Create the child process. 
+     LOGDEB("ExecCmd:startExec: cmdline [" << cmdline << "]\n");
+     auto wcmdline = utf8towchar(cmdline);
++    auto workdir = utf8towchar(m->m_workDir);
+     bSuccess = CreateProcessW(NULL,         // app name
+                               wcmdline.get(),     // command line
+                               NULL,         // process security attributes
+@@ -815,11 +870,18 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
+                               TRUE,         // handles are inherited
+                               flags,        // creation flags
+                               envir,        // Merged environment
+-                              NULL,         // use parent's current directory
++                              m->m_workDir.empty() ? NULL : workdir.get(),
+                               &siStartInfo, // STARTUPINFO pointer
+                               &m->m_piProcInfo); // PROCESS_INFORMATION
+     if (!bSuccess) {
+         printError("ExecCmd::doexec: CreateProcess");
++    } else if (m->m_job &&
++               (!AssignProcessToJobObject(m->m_job, m->m_piProcInfo.hProcess) ||
++                ResumeThread(m->m_piProcInfo.hThread) == DWORD(-1))) {
++        // On assignment failure the suspended process is outside our job.
++        printError("ExecCmd: start filter in job");
++        TerminateProcess(m->m_piProcInfo.hProcess, 0xffff);
++        bSuccess = FALSE;
+     }
+     
+     free(envir);
+@@ -837,6 +899,13 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
+     return bSuccess ? 0 : -1;
+ }
+ 
++static void cancelPipeIo(HANDLE pipe, OVERLAPPED& operation)
++{
++    CancelIoEx(pipe, &operation);
++    DWORD transferred;
++    GetOverlappedResult(pipe, &operation, &transferred, TRUE);
++}
++
+ // Send data to the child.
+ int ExecCmd::send(const string& data)
+ {
+@@ -855,6 +924,17 @@ int ExecCmd::send(const string& data)
+     }
+ 
+     WaitResult waitRes = Wait(m->m_oInputWrite.hEvent, m->m_timeoutMs);
++    if (m->m_flags & EXF_FILTER) {
++        while (waitRes == Timeout && !m->m_killRequest && m->m_advise) {
++            try {
++                m->m_advise->newData(0);
++            } catch (...) {
++                cancelPipeIo(m->m_hInputWrite, m->m_oInputWrite);
++                throw;
++            }
++            waitRes = Wait(m->m_oInputWrite.hEvent, m->m_timeoutMs);
++        }
++    }
+     DWORD dwWritten;
+     if (waitRes == Ok) {
+         if (!GetOverlappedResult(m->m_hInputWrite, &m->m_oInputWrite, &dwWritten, TRUE)) {
+@@ -864,15 +944,11 @@ int ExecCmd::send(const string& data)
+         }
+     } else if (waitRes == Quit) {
+         printError("ExecCmd::send: got Quit");
+-        if (!CancelIo(m->m_hInputWrite)) {
+-            printError("CancelIo");
+-        }
++        cancelPipeIo(m->m_hInputWrite, m->m_oInputWrite);
+         return -1;
+     } else if (waitRes == Timeout) {
+         printError("ExecCmd::send: got Timeout");
+-        if (!CancelIo(m->m_hInputWrite)) {
+-            printError("CancelIo");
+-        }
++        cancelPipeIo(m->m_hInputWrite, m->m_oInputWrite);
+         return -1;
+     }
+     LOGDEB2("ExecCmd::send: returning " << dwWritten << "\n");
+@@ -883,6 +959,7 @@ int ExecCmd::send(const string& data)
+ #define MIN(A,B) ((A)<(B)?(A):(B))
+ #endif
+ 
++
+ // Read output from the child process's pipe for STDOUT
+ // and write to cout in this programme
+ // Stop when there is no more data. 
+@@ -937,16 +1014,12 @@ int ExecCmd::receive(string& data, int cnt)
+                 LOGDEB1("ExecCmd::recv: ReadFile: " << dwRead << " bytes\n");
+             }
+         } else if (waitRes == Quit) {
+-            if (!CancelIo(m->m_hOutputRead)) {
+-                printError("CancelIo");
+-            }
++            cancelPipeIo(m->m_hOutputRead, m->m_oOutputRead);
+             break;
+         } else if (waitRes == Timeout) {
+             LOGDEB0("ExecCmd::receive: timeout (" << m->m_timeoutMs << " mS)\n");
+             if (m->tooBig()) {
+-                if (!CancelIo(m->m_hOutputRead)) {
+-                    printError("CancelIo");
+-                }
++                cancelPipeIo(m->m_hOutputRead, m->m_oOutputRead);
+                 return -1;
+             }
+             // We only want to cancel if m_advise says so here.
+@@ -954,17 +1027,13 @@ int ExecCmd::receive(string& data, int cnt)
+                 try {
+                     m->m_advise->newData(0);
+                 } catch (...) {
+-                    if (!CancelIo(m->m_hOutputRead)) {
+-                        printError("CancelIo");
+-                    }
++                    cancelPipeIo(m->m_hOutputRead, m->m_oOutputRead);
+                     throw;
+                 }
+             }
+             if (m->m_killRequest) {
+                 LOGINFO("ExecCmd::doexec: cancel request\n");
+-                if (!CancelIo(m->m_hOutputRead)) {
+-                    printError("CancelIo");
+-                }
++                cancelPipeIo(m->m_hOutputRead, m->m_oOutputRead);
+                 break;
+             }
+             goto waitagain;
+@@ -994,6 +1063,8 @@ int ExecCmd::getline(string& data)
+             char c = m->m_buf[m->m_bufoffs++];
+             if (c == '\r')
+                 continue;
++            if ((m->m_flags & EXF_FILTER) && data.size() >= 4096)
++                return -1;
+             data += c;
+             if (c == '\n') {
+                 foundnl = true;
+@@ -1158,7 +1229,8 @@ int ExecCmd::doexec(const string &cmd, const vector<string>& args,
+             }
+         }
+     } else if (output) {
+-        receive(*output);
++        if (receive(*output) < 0)
++            return -1;
+     }
+     cleaner.inactivate();
+     return wait();

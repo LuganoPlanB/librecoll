@@ -20,6 +20,7 @@
 #include <sys/types.h>
 #include <iostream>
 #include <sstream>
+#include <charconv>
 
 #include "cstr.h"
 #include "mh_execm.h"
@@ -33,6 +34,7 @@
 #include "idfile.h"
 #include "rclutil.h"
 #include "idxdiags.h"
+#include "filterbudget.h"
 
 using namespace std;
 
@@ -47,19 +49,34 @@ bool MimeHandlerExecMultiple::startCmd()
     }
 
     // Command name
-    string cmd = params.front();
-    
-    m_membermaxkbs = 50000;
-    m_config->getConfParam("membermaxkbs", &m_membermaxkbs);
-    ostringstream oss;
-    oss << "RECOLL_FILTER_MAXMEMBERKB=" << m_membermaxkbs;
-    m_cmd.putenv(oss.str());
+    string cmd;
+    if (!ExecCmd::which(params.front(), cmd)) {
+        IdxDiags::theDiags().record(IdxDiags::MissingHelper, m_fn);
+        m_reason = string("RECFILTERROR HELPERNOTFOUND ") + params.front();
+        missingHelper = true;
+        whatHelper = m_reason;
+        return false;
+    }
+    m_work = std::make_unique<TempDir>();
+    if (!m_work->ok()) {
+        m_reason = "RECFILTERROR WORKER could not create a private directory";
+        return false;
+    }
+    configureFilterDirectory(m_cmd, m_work->dirname());
+    m_membermaxkbs = std::max(1, m_maxkbs);
+    m_cmd.putenv("RECOLL_FILTER_MAXMEMBERKB", std::to_string(m_membermaxkbs));
 
     m_cmd.putenv("RECOLL_CONFDIR", m_config->getConfDir());
     m_cmd.putenv(m_forPreview ? "RECOLL_FILTER_FORPREVIEW=yes" : "RECOLL_FILTER_FORPREVIEW=no");
 
     m_cmd.setrlimit_as(m_filtermaxmbytes);
+    if (m_filterBudget)
+        m_cmd.setFileSizeLimit(m_filterBudget->bytes());
+    m_cmd.setTimeout(100);
     m_adv.setmaxsecs(m_filtermaxseconds);
+    m_adv.setBudget(m_filterBudget);
+    // Account for document payloads in readDataElement, not protocol framing.
+    m_adv.setmaxkbs(0);
     m_cmd.setAdvise(&m_adv);
     std::string errfile;
     if (!m_config->getConfParam("handlerlogfilename", errfile)) {
@@ -73,11 +90,8 @@ bool MimeHandlerExecMultiple::startCmd()
     // Build parameter list: delete cmd name
     vector<string>myparams(params.begin() + 1, params.end());
 
-    if (m_cmd.startExec(cmd, myparams, 1, 1) < 0) {
-        IdxDiags::theDiags().record(IdxDiags::MissingHelper, m_fn);
-        m_reason = string("RECFILTERROR HELPERNOTFOUND ") + cmd;
-        missingHelper = true;
-        whatHelper = cmd;
+    if (m_cmd.startExec(cmd, myparams, 1, 1) != 0) {
+        m_reason = "RECFILTERROR WORKER could not start external filter";
         return false;
     }
     return true;
@@ -124,6 +138,7 @@ bool MimeHandlerExecMultiple::readDataElement(string& name, string &data)
     }
 
     // We're expecting something like Name: len\n
+    rtrimstring(ibuf, "\r\n");
     vector<string> tokens;
     stringToTokens(ibuf, tokens);
     if (tokens.size() != 2) {
@@ -133,15 +148,28 @@ bool MimeHandlerExecMultiple::readDataElement(string& name, string &data)
     vector<string>::iterator it = tokens.begin();
     name = *it++;
     string& slen = *it;
-    int len;
-    if (sscanf(slen.c_str(), "%d", &len) != 1) {
+    int len = 0;
+    auto parsed = std::from_chars(slen.data(), slen.data() + slen.size(), len);
+    if (parsed.ec != std::errc{} || parsed.ptr != slen.data() + slen.size() || len < 0) {
         LOGERR("MHExecMultiple: bad line in filter output: [" << ibuf << "]\n");
         return false;
     }
 
-    if (len / 1024 > m_membermaxkbs) {
-        LOGERR("MHExecMultiple: data len > membermaxkbs\n");
-        return false;
+    // EOF and error framing must still work when the item has used its
+    // allowance. Control values have their own small protocol bounds.
+    auto tag = name;
+    stringtolower(tag);
+    if (tag == "eofnext:" || tag == "eofnow:" || tag == "fileerror:" || tag == "subdocerror:") {
+        if (len != 0)
+            return false;
+    } else if (tag == "archiveentries:" || tag == "filtererror:") {
+        if (len > (tag == "archiveentries:" ? 10 : 4096))
+            return false;
+    } else {
+        if (len > std::int64_t(m_membermaxkbs) * 1024)
+            throw FilterLimit("external filter output exceeds membermaxkbs");
+        if (m_filterBudget)
+            m_filterBudget->consumeBytes(len);
     }
     
     // Hack: check for 'Document:' and read directly the document data
@@ -156,19 +184,8 @@ bool MimeHandlerExecMultiple::readDataElement(string& name, string &data)
 
     // Read element data
     datap->erase();
-    try {
-        if (len > 0 && m_cmd.receive(*datap, len) != len) {
-            LOGERR("MHExecMultiple: expected " << len << " data bytes, got " << datap->size()<<"\n");
-            return false;
-        }
-    } catch (HandlerTimeout) {
-        LOGERR("MimeHandlerExecMultiple: handler timeout\n" );
-        return false;
-    } catch (HandlerMaxSize) {
-        LOGERR("MimeHandlerExecMultiple: membermaxkbs " << m_maxkbs << " KB exceeded\n" );
-        return false;
-    } catch (CancelExcept) {
-        LOGERR("MimeHandlerExecMultiple: cancelled\n" );
+    if (len > 0 && m_cmd.receive(*datap, len) != len) {
+        LOGERR("MHExecMultiple: expected " << len << " data bytes, got " << datap->size()<<"\n");
         return false;
     }
 
@@ -178,6 +195,27 @@ bool MimeHandlerExecMultiple::readDataElement(string& name, string &data)
 }
 
 bool MimeHandlerExecMultiple::next_document()
+{
+    try {
+        return readDocument();
+    } catch (HandlerTimeout) {
+        m_cmd.zapChild();
+        throw FilterLimit("external filter time limit exceeded");
+    } catch (...) {
+        m_cmd.zapChild();
+        throw;
+    }
+}
+
+void MimeHandlerExecMultiple::clear_impl()
+{
+    m_cmd.zapChild();
+    m_cmd.setAdvise(nullptr);
+    m_work.reset();
+    MimeHandlerExec::clear_impl();
+}
+
+bool MimeHandlerExecMultiple::readDocument()
 {
     LOGDEB("MimeHandlerExecMultiple::next_document(): [" << m_fn << "]\n");
     if (m_havedoc == false)
@@ -226,14 +264,20 @@ bool MimeHandlerExecMultiple::next_document()
         obuf << "dflincs: " << m_dfltInputCharset.length() << "\n" << m_dfltInputCharset;
     }
     obuf << "mimetype: " << m_mimeType.length() << "\n" << m_mimeType;
+    if (m_filterBudget) {
+        auto bytes = std::to_string(m_filterBudget->bytes());
+        auto entries = std::to_string(m_filterBudget->entries());
+        obuf << "budgetbytes: " << bytes.size() << "\n" << bytes;
+        obuf << "budgetentries: " << entries.size() << "\n" << entries;
+    }
     obuf << "\n";
-    if (m_cmd.send(obuf.str()) < 0) {
+    m_adv.reset();
+    auto request = obuf.str();
+    if (m_cmd.send(request) != int(request.size())) {
         m_cmd.zapChild();
-        LOGERR("MHExecMultiple: send error\n");
+        m_reason = "RECFILTERROR WORKER could not send extraction request";
         return false;
     }
-
-    m_adv.reset();
 
     // Read answer (multiple elements)
     LOGDEB1("MHExecMultiple: reading answer\n");
@@ -246,18 +290,10 @@ bool MimeHandlerExecMultiple::next_document()
     string charset;
     for (int loop=0;;loop++) {
         string name, data;
-        try {
-            if (!readDataElement(name, data)) {
-                m_cmd.zapChild();
-                return false;
-            }
-        } catch (HandlerTimeout) {
-            LOGINFO("MHExecMultiple: timeout\n");
+        if (!readDataElement(name, data)) {
             m_cmd.zapChild();
-            return false;
-        } catch (CancelExcept) {
-            LOGINFO("MHExecMultiple: interrupt\n");
-            m_cmd.zapChild();
+            if (m_reason.empty())
+                m_reason = "RECFILTERROR WORKER invalid or incomplete filter response";
             return false;
         }
         if (name.empty())
@@ -283,6 +319,16 @@ bool MimeHandlerExecMultiple::next_document()
         } else if (!stringlowercmp("mimetype:", name)) {
             mtype = data;
             LOGDEB0("MHExecMultiple: got mimetype [" << data << "]\n");
+        } else if (!stringlowercmp("archiveentries:", name)) {
+            int count = 0;
+            auto result = std::from_chars(data.data(), data.data() + data.size(), count);
+            if (result.ec != std::errc{} || result.ptr != data.data() + data.size() || count < 0)
+                throw FilterLimit("invalid archive entry count");
+            if (m_filterBudget)
+                m_filterBudget->consumeEntries(count);
+            m_archiveCounted = true;
+        } else if (!stringlowercmp("filtererror:", name)) {
+            m_reason = "RECFILTERROR EXTRACT " + data;
         } else {
             string nm = stringtolower((const string&)name);
             trimstring(nm, ":");
@@ -292,18 +338,24 @@ bool MimeHandlerExecMultiple::next_document()
         if (loop == 200) {
             // ?? 
             LOGERR("MHExecMultiple: handler sent more than 200 attributes\n");
-            return false;
+            throw FilterLimit("external filter response has too many attributes");
         }
     }
     
     if (eofnow_received || fileerror_received) {
         // No more docs
         m_havedoc = false;
+        if (fileerror_received && m_reason.empty())
+            m_reason = "RECFILTERROR EXTRACT external filter could not open the item";
         return false;
     }
     if (subdocerror_received) {
+        if (m_reason.empty())
+            m_reason = "RECFILTERROR EXTRACT external filter could not read the member";
         return false;
     }
+    if (!m_archiveCounted && !ipath.empty() && m_filterBudget)
+        m_filterBudget->consumeEntries(1);
 
     // It used to be that eof could be signalled just by an empty document, but
     // this was wrong. Empty documents can be found ie in zip files and should 

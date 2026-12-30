@@ -1,0 +1,176 @@
+{
+  "schema": 1,
+  "sevenz": {
+    "version": "26.06",
+    "target": "CPP/7zip/Bundles/Alone",
+    "license": "LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause",
+    "source": {
+      "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-src.tar.xz",
+      "sha256": "a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4"
+    }
+  },
+  "python": {
+    "py7zr": {
+      "version": "1.1.5",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/e8/bb/fb711186e16e7fdfc0959406359ba2152565e7b322ddf72ad91c4884d773/py7zr-1.1.5.tar.gz",
+        "sha256": "54d5082828cc9850604f7c2ef11b50e2dd1492cbd2e01499cd3b91db044bfa2d"
+      },
+      "wheel": {
+        "url": "https://files.pythonhosted.org/packages/a4/e5/c33333418df926f052715bc67944399107dd46b4ad45cf4a8394e640645e/py7zr-1.1.5-py3-none-any.whl",
+        "sha256": "453830b51c87b40aa5297db6831f5af9da22b9402b5f2ed2150363224983a273"
+      },
+      "license": "LGPL-2.1-or-later"
+    },
+    "backports-zstd": {
+      "version": "1.9.0",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/8e/e5/241430e573ebe55e03d2d1405b2c9e61a79ced7a0220046f870f25c039b8/backports_zstd-1.9.0.tar.gz",
+        "sha256": "18d072683dbfb748642acb90a42a115d67486892828ef39601d1ccd35e7bbe66"
+      },
+      "wheels": {
+        "x86_64": {
+          "url": "https://files.pythonhosted.org/packages/fe/a9/dc4701fc794950f0f12ce13a7b8aee2981ed005c9bfefde6ec594933f456/backports_zstd-1.9.0-cp311-cp311-win_amd64.whl",
+          "sha256": "c3b5d132d0634a1c840aac1f953cd6c8e6d33f2ca3d020286e06375c0cd576c6"
+        },
+        "arm64": {
+          "url": "https://files.pythonhosted.org/packages/50/eb/cc4fef47e4907739bc5b9a6ac8359e7ce05f1195ca9ad30cee83a40ce0d1/backports_zstd-1.9.0-cp311-cp311-win_arm64.whl",
+          "sha256": "58064dca4a154d6f947f48245a1fdaafd214088eed02393aea4048ec93e1aa01"
+        }
+      },
+      "license": "PSF-2.0 AND BSD-3-Clause"
+    },
+    "brotli": {
+      "version": "1.2.1",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/cf/81/1546c983678a9b4e77cb4718eaedd1b2caf24a6cdbf1eb8775938d22aff7/brotli-1.2.1.tar.gz",
+        "sha256": "02b2f7b5a83485efe448a44ddf7983def05c3bb1dcf917d4f7154070260e13de"
+      },
+      "wheels": {
+        "x86_64": {
+          "url": "https://files.pythonhosted.org/packages/f4/6d/1001898f9e6666027f5357f846d8d7b80e743a3e49703d128cf8ed91abe8/brotli-1.2.1-cp311-cp311-win_amd64.whl",
+          "sha256": "7248c282d7d6aef4ae89363da5fc3df7b9250eb04b252622955296eb5d0ea82f"
+        },
+        "arm64": {
+          "url": "https://files.pythonhosted.org/packages/10/4d/cad8c72798bf22e442a01a3ce0049c69c5aef7255fb4f3bbca2b5f62ce64/brotli-1.2.1-cp311-cp311-win_arm64.whl",
+          "sha256": "f5fbda9703bce94a976e1a6bbdbbe0af25fb613a593a56091991359928b66c05"
+        }
+      },
+      "license": "MIT"
+    },
+    "inflate64": {
+      "version": "1.1.1",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/33/b8/647185beb51a0f508325ec173016a32e0e56ec3c5239a8449bde23a00964/inflate64-1.1.1.tar.gz",
+        "sha256": "cad470c94419125685272faff1916dfea5b08fb3955ca3ffe04bfcd7f84e4d6e"
+      },
+      "wheels": {
+        "x86_64": {
+          "url": "https://files.pythonhosted.org/packages/98/a7/04b10d514492c0e7ebd1ffd03f9f35ad8c37d3a788e43b7d4eff57f6259c/inflate64-1.1.1-cp311-cp311-win_amd64.whl",
+          "sha256": "72920c4aa3e0a77f706745050caea9d20fc629fc05f750d60287417392cecaea"
+        },
+        "arm64": {
+          "url": "https://files.pythonhosted.org/packages/4a/11/efad0821c5fb771ce112d89469ced64799b3be59707ba938750ab7712ac5/inflate64-1.1.1-cp311-cp311-win_arm64.whl",
+          "sha256": "ff9fca4fa88d7eaed7fd6315118e2e6fb131d17a91a03a99bafc7bc51c80f5b9"
+        }
+      },
+      "license": "LGPL-2.1-or-later"
+    },
+    "multivolumefile": {
+      "version": "0.2.3",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/50/f0/a7786212b5a4cb9ba05ae84a2bbd11d1d0279523aea0424b6d981d652a14/multivolumefile-0.2.3.tar.gz",
+        "sha256": "a0648d0aafbc96e59198d5c17e9acad7eb531abea51035d08ce8060dcad709d6"
+      },
+      "wheel": {
+        "url": "https://files.pythonhosted.org/packages/22/31/ec5f46fd4c83185b806aa9c736e228cb780f13990a9cf4da0beb70025fcc/multivolumefile-0.2.3-py3-none-any.whl",
+        "sha256": "237f4353b60af1703087cf7725755a1f6fcaeeea48421e1896940cd1c920d678"
+      },
+      "license": "LGPL-2.1-or-later"
+    },
+    "psutil": {
+      "version": "7.2.2",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/aa/c6/d1ddf4abb55e93cebc4f2ed8b5d6dbad109ecb8d63748dd2b20ab5e57ebe/psutil-7.2.2.tar.gz",
+        "sha256": "0746f5f8d406af344fd547f1c8daa5f5c33dbc293bb8d6a16d80b4bb88f59372"
+      },
+      "wheels": {
+        "x86_64": {
+          "url": "https://files.pythonhosted.org/packages/b4/90/e2159492b5426be0c1fef7acba807a03511f97c5f86b3caeda6ad92351a7/psutil-7.2.2-cp37-abi3-win_amd64.whl",
+          "sha256": "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988"
+        },
+        "arm64": {
+          "url": "https://files.pythonhosted.org/packages/8c/c7/7bb2e321574b10df20cbde462a94e2b71d05f9bbda251ef27d104668306a/psutil-7.2.2-cp37-abi3-win_arm64.whl",
+          "sha256": "8c233660f575a5a89e6d4cb65d9f938126312bca76d8fe087b947b3a1aaac9ee"
+        }
+      },
+      "license": "BSD-3-Clause"
+    },
+    "pybcj": {
+      "version": "1.0.8",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/14/c9/e2de4f98c21f2ff9e58047395b6a8e17701a0f2977f0e63f80948f61647f/pybcj-1.0.8.tar.gz",
+        "sha256": "6818270692912d47e81ccd777b7d0ed2ad3a19ef7aaead3735b38048c80bf368"
+      },
+      "wheels": {
+        "x86_64": {
+          "url": "https://files.pythonhosted.org/packages/e1/1c/386a50186383045293cd0e1e969a48143e0c073a18fed3dd0b7edec935e3/pybcj-1.0.8-cp311-cp311-win_amd64.whl",
+          "sha256": "090eb05fe7a2f7cd7eb42809616ce1b49437c3e995a8aae2faa92b66f218172f"
+        },
+        "arm64": {
+          "url": "https://files.pythonhosted.org/packages/31/1e/abe31870216273249fd2e4724430d958ea28496825b7772a2e1a58c1fa03/pybcj-1.0.8-cp311-cp311-win_arm64.whl",
+          "sha256": "077460a97a69ccd914d09d2a2ad493a48568b356fb14871ce54fb6bb7f3cccc2"
+        }
+      },
+      "license": "LGPL-2.1-or-later"
+    },
+    "pycryptodome": {
+      "version": "3.24.1",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/a9/75/b8a9ba9a15b1b190d1fb21e75e921934c9bcd7e63e137f96b56ed274328c/pycryptodome-3.24.1.tar.gz",
+        "sha256": "3f9e74444c0ecbec7af232a95d282c74b114d53212ce075ed17b7fd7dca32bb3"
+      },
+      "wheels": {
+        "x86_64": {
+          "url": "https://files.pythonhosted.org/packages/8c/b1/f4b32febb3a88f73744deb4b5c8187e5e5ed5a24fd4ee54d965ccbc569cf/pycryptodome-3.24.1-cp37-abi3-win_amd64.whl",
+          "sha256": "c00aa444033bac0379413728e92223c7e2f2b5b85fb3e9284fee19239b6ad8a4"
+        },
+        "arm64": {
+          "url": "https://files.pythonhosted.org/packages/55/32/5842cf945bec9fd359de8c3a299e1f24c48454be7d39a94448dc97d600e8/pycryptodome-3.24.1-cp37-abi3-win_arm64.whl",
+          "sha256": "a1144617199294fa63f03d0b18dc3bc438cf7bf5beb21c2975256a3d9a22d3d7"
+        }
+      },
+      "license": "BSD-2-Clause AND LicenseRef-Public-Domain"
+    },
+    "pyppmd": {
+      "version": "1.3.3",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/30/bb/7f8d342ee89b3fc24fc026f39d1dc57e268bb97ad8e9380b783cd8537283/pyppmd-1.3.3.tar.gz",
+        "sha256": "c988577567e013445d32e1beeb4b9713bace51a418a7596d353ed139c906b18c"
+      },
+      "wheels": {
+        "x86_64": {
+          "url": "https://files.pythonhosted.org/packages/90/ba/00ed188daddd2352634374c473deba3cfe89b5c8cca14d086899cd0d43eb/pyppmd-1.3.3-cp311-cp311-win_amd64.whl",
+          "sha256": "89a13327b75705a8dfbeef80dc320034d8c860224bb28af7ca787f19e1fd93b1"
+        },
+        "arm64": {
+          "url": "https://files.pythonhosted.org/packages/a5/22/4f47fa100d371576a620037541d4d36c315ffe4a507a7cc2959f40c2358e/pyppmd-1.3.3-cp311-cp311-win_arm64.whl",
+          "sha256": "e90e605a6fcc9c02fe8d4278526bcb776cc892c872d0b6e1153cb212dc200960"
+        }
+      },
+      "license": "LGPL-2.1-or-later"
+    },
+    "texttable": {
+      "version": "1.7.8",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/66/48/6a3b4ca252e4efef6d907a71d04481bd5141eb1ae019386dcdce0146d0b8/texttable-1.7.8.tar.gz",
+        "sha256": "bfd1c41b70b793c994ac987a7b2a89628f7b3f8f1bfae5f125d8303d0e73521d"
+      },
+      "wheel": {
+        "url": "https://files.pythonhosted.org/packages/4f/77/264499722b1794b74102cbff78fdfd575a25a396f460370661f92cfb2b44/texttable-1.7.8-py2.py3-none-any.whl",
+        "sha256": "71ace6f758a082ca478e5cbdd7751c71269ed3332397aa5b7c4e6e4936873407"
+      },
+      "license": "MIT"
+    }
+  }
+}

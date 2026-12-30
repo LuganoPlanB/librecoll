@@ -33,6 +33,7 @@
 #include <sys/resource.h>
 #endif
 #include <fcntl.h>
+#include <poll.h>
 #include <errno.h>
 #include <signal.h>
 #include <time.h>
@@ -87,8 +88,10 @@ public:
     int              m_killTimeoutMs{2000};
 #ifdef HAVE_SETRLIMIT
     rlim_t           m_rlimit_as_bytes{0};
+    std::int64_t     m_file_size_limit{-1};
 #endif
     string           m_stderrFile;
+    string           m_workDir;
     // Pipe for data going to the command
     int              m_pipein[2]{-1,-1};
     std::shared_ptr<NetconCli> m_tocmd;
@@ -141,6 +144,18 @@ void ExecCmd::setKillTimeout(int mS)
 void ExecCmd::setStderr(const std::string& stderrFile)
 {
     m->m_stderrFile = stderrFile;
+}
+void ExecCmd::setWorkDir(const string& directory)
+{
+    m->m_workDir = directory;
+}
+void ExecCmd::setFileSizeLimit(std::int64_t bytes)
+{
+#ifdef HAVE_SETRLIMIT
+    m->m_file_size_limit = bytes;
+#else
+    PRETEND_USE(bytes);
+#endif
 }
 pid_t ExecCmd::getChildPid()
 {
@@ -273,7 +288,13 @@ public:
         // not exist. Not too sure what causes this, but the previous code
         // definitely tried to call killpg(-1,) from time to time.
         pid_t grp;
-        if (m_parent->m_pid > 0 && (grp = getpgid(m_parent->m_pid)) > 0) {
+        if (m_parent->m_pid > 0 && (m_parent->m_flags & ExecCmd::EXF_FILTER)) {
+            // The leader is still ours to reap. Signal the group before its
+            // numeric ID can be reused, even if the leader exited first.
+            if (killpg(m_parent->m_pid, SIGKILL) < 0 && errno == ESRCH)
+                kill(m_parent->m_pid, SIGKILL);
+            while (waitpid(m_parent->m_pid, nullptr, 0) < 0 && errno == EINTR) {}
+        } else if (m_parent->m_pid > 0 && (grp = getpgid(m_parent->m_pid)) > 0) {
             // If the child is not in its own process group (EXF_NOSETPG, or
             // setpgid() failed in both parent and child), killpg() would
             // signal our own process group, including this process. In that
@@ -352,6 +373,8 @@ ExecCmd::~ExecCmd()
 inline void ExecCmd::Internal::dochild(const string& cmd, const char **argv, const char **envv,
                                        bool has_input, bool has_output)
 {
+    if (!m_workDir.empty() && chdir(m_workDir.c_str()) != 0)
+        _exit(126);
     // Start our own process group
     if (!(m_flags & EXF_NOSETPG) && setpgid(0, 0)) {
         LOGINFO("ExecCmd::DOCHILD: setpgid(0, 0) failed: errno " << errno << "\n");
@@ -376,6 +399,12 @@ inline void ExecCmd::Internal::dochild(const string& cmd, const char **argv, con
     sigprocmask(SIG_UNBLOCK, &sset, nullptr);
 
 #ifdef HAVE_SETRLIMIT
+    if (m_file_size_limit >= 0) {
+        rlim_t bytes = static_cast<rlim_t>(m_file_size_limit);
+        struct rlimit limit{bytes, bytes};
+        if (setrlimit(RLIMIT_FSIZE, &limit))
+            _exit(126);
+    }
 #if defined RLIMIT_AS || defined RLIMIT_VMEM || defined RLIMIT_DATA
     if (m_rlimit_as_bytes > 0) {
         struct rlimit ram_limit = {
@@ -560,11 +589,13 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
         free(envv);
         return 127 << 8;
     }
+    if (!m->m_workDir.empty())
+        exe = path_absolute(exe);
 //////////////////////////////// End vfork child prepare section.
 
 #if HAVE_POSIX_SPAWN && USE_POSIX_SPAWN
     // Note that posix_spawn provides no way to setrlimit() the child.
-    {
+    if (m->m_workDir.empty() && !(m->m_flags & EXF_FILTER)) {
         posix_spawnattr_t attrs;
         posix_spawnattr_init(&attrs);
         short flags;
@@ -634,9 +665,9 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
             free(envv);
             return -1;
         }
-    }
-
-#else
+    } else
+#endif
+    {
     if (Internal::o_useVfork) {
         LOGDEB1("using VFORK\n");
         m->m_pid = vfork();
@@ -658,7 +689,7 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
         // dochild does not return. Just in case...
         _exit(1);
     }
-#endif
+    }
 
     // Father process
 
@@ -683,6 +714,11 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
     if (has_input) {
         close(m->m_pipein[0]);
         m->m_pipein[0] = -1;
+        if (m->m_flags & EXF_FILTER) {
+            auto flags = fcntl(m->m_pipein[1], F_GETFL);
+            if (flags < 0 || fcntl(m->m_pipein[1], F_SETFL, flags | O_NONBLOCK) < 0)
+                return -1;
+        }
         m->m_tocmd = std::make_shared<NetconCli>();
         m->m_tocmd->setconn(m->m_pipein[1]);
     }
@@ -869,7 +905,20 @@ int ExecCmd::send(const string& data)
         if (m->m_killRequest) {
             break;
         }
-        int n = con->send(data.c_str() + nwritten, data.length() - nwritten);
+        int n;
+        if (m->m_flags & EXF_FILTER) {
+            n = write(m->m_pipein[1], data.data() + nwritten, data.size() - nwritten);
+            if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+                if (m->m_advise)
+                    m->m_advise->newData(0);
+                pollfd ready{m->m_pipein[1], POLLOUT, 0};
+                if (poll(&ready, 1, m->m_timeoutMs) < 0 && errno != EINTR)
+                    return -1;
+                continue;
+            }
+        } else {
+            n = con->send(data.c_str() + nwritten, data.length() - nwritten);
+        }
         if (n <= 0) {
             LOGERR("ExecCmd::send: send failed\n");
             return -1;
@@ -895,13 +944,21 @@ int ExecCmd::receive(string& data, int cnt)
             break;
         }
         int toread = cnt > 0 ? MIN(cnt - ntot, BS) : BS;
-        int n = con->receive(buf, toread);
+        auto *advise = (m->m_flags & EXF_FILTER) ? m->m_advise : nullptr;
+        int seconds = advise ? std::max(1, m->m_timeoutMs / 1000) : -1;
+        int n = con->receive(buf, toread, seconds);
         if (n < 0) {
+            if (advise && con->timedout()) {
+                advise->newData(0);
+                continue;
+            }
             LOGERR("ExecCmd::receive: error\n");
             return -1;
         } else if (n > 0) {
             ntot += n;
             data.append(buf, n);
+            if (advise)
+                advise->newData(n);
         } else {
             LOGDEB("ExecCmd::receive: got 0\n");
             break;
@@ -1003,6 +1060,24 @@ int ExecCmd::wait()
     ExecCmdRsrc e(m);
     int status = -1;
     if (!m->m_killRequest && m->m_pid > 0) {
+        if (m->m_flags & EXF_FILTER) {
+            for (;;) {
+                siginfo_t info{};
+                int result = waitid(P_PID, m->m_pid, &info, WEXITED | WNOHANG | WNOWAIT);
+                if (result < 0 && errno != EINTR)
+                    return -1;
+                if (result == 0 && info.si_pid) {
+                    // Stop any remaining grandchildren before reaping the leader.
+                    killpg(m->m_pid, SIGKILL);
+                    if (waitpid(m->m_pid, &status, 0) == m->m_pid)
+                        m->m_pid = -1;
+                    return status;
+                }
+                if (m->m_advise)
+                    m->m_advise->newData(0);
+                millisleep(20);
+            }
+        }
         if (waitpid(m->m_pid, &status, 0) < 0) {
             LOGSYSERR("ExecCmd::wait", "waitpid", "");
             status = -1;

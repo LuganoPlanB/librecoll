@@ -20,12 +20,14 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include <chrono>
 
 #include "mimehandler.h"
 #include "execmd.h"
 
 class HandlerTimeout {};
 class HandlerMaxSize {};
+class FilterBudget;
 
 /** 
  * Turn external document into internal one by executing an external command.
@@ -84,10 +86,12 @@ public:
     
     virtual bool next_document() override;
     virtual bool skip_to_document(const std::string& ipath) override;
+    void setFilterBudget(FilterBudget *budget) { m_filterBudget = budget; }
 
     virtual void clear_impl() override {
         m_fn.erase(); 
         m_ipath.erase();
+        m_filterBudget = nullptr;
     }
 
 protected:
@@ -96,6 +100,7 @@ protected:
 
     std::string m_fn;
     std::string m_ipath;
+    FilterBudget *m_filterBudget{nullptr};
     // md5 computation excluded by handler name: can't change after init
     bool m_handlernomd5{false};
     bool m_hnomd5init{false};
@@ -123,9 +128,10 @@ private:
 // command.
 class MEAdv : public ExecCmdAdvise {
 public:
-    MEAdv(int maxsecs = 1200);
+    MEAdv(int maxsecs = 1200, FilterBudget *budget = nullptr, bool countBytes = false);
     // Reset start time to now
     void reset();
+    void setBudget(FilterBudget *budget) { m_budget = budget; }
     void setmaxsecs(int maxsecs) {
         m_filtermaxseconds = maxsecs;
     }
@@ -134,7 +140,9 @@ public:
     }
     void newData(int n);
 private:
-    time_t m_start;
+    std::chrono::steady_clock::time_point m_start;
+    FilterBudget *m_budget;
+    bool m_countBytes;
     int m_filtermaxseconds{1200};
     int64_t m_size{0};
     int m_maxkbs{50000};

@@ -28,6 +28,8 @@
 #include "smallut.h"
 #include "execmd.h"
 #include "pathut.h"
+#include "filterbudget.h"
+#include "mh_exec.h"
 
 using std::map;
 using std::string;
@@ -44,9 +46,19 @@ Uncomp::Uncomp(bool docache)
 bool Uncomp::uncompressfile(const string& ifn, 
                             const vector<string>& cmdv, string& tfile)
 {
+    m_error = "RECFILTERROR EXTRACT decompression failed";
     if (m_docache) {
         std::unique_lock<std::mutex> lock(o_cache.m_lock);
-        if (!o_cache.m_srcpath.compare(ifn)) {
+        if (!o_cache.m_srcpath.compare(ifn) && o_cache.m_dir &&
+            filterOutputFile(o_cache.m_dir->dirname(), o_cache.m_tfile)) {
+            try {
+                m_budget.checkTime();
+                m_budget.consumeBytes(path_filesize(o_cache.m_tfile));
+                m_budget.consumeEntries(1);
+            } catch (const FilterLimit& error) {
+                m_error = string("RECFILTERROR LIMIT ") + error.what();
+                return false;
+            }
             m_dir = o_cache.m_dir;
             m_tfile = tfile = o_cache.m_tfile;
             m_srcpath = ifn;
@@ -106,7 +118,7 @@ bool Uncomp::uncompressfile(const string& ifn,
     ++it;
     vector<string> args;
     map<char, string> subs;
-    subs['f'] = ifn;
+    subs['f'] = path_absolute(ifn);
     subs['t'] = m_dir->dirname();
     for (; it != cmdv.end(); it++) {
         string ns;
@@ -115,18 +127,67 @@ bool Uncomp::uncompressfile(const string& ifn,
     }
 
     // Execute command and retrieve output file name, check that it exists
-    ExecCmd ex;
-    int status = ex.doexec(cmd, args, nullptr, &tfile);
+    ExecCmd ex(ExecCmd::EXF_FILTER);
+    configureFilterDirectory(ex, m_dir->dirname());
+    ex.setTimeout(100);
+    const auto bytes = std::min(m_budget.bytes(), std::int64_t(m_budget.memberKbytes()) * 1024);
+    ex.putenv("RECOLL_FILTER_BUDGETBYTES", std::to_string(bytes));
+    ex.putenv("RECOLL_FILTER_MAXMEMBERKB", std::to_string(m_budget.memberKbytes()));
+    ex.setFileSizeLimit(bytes);
+    MEAdv advise(0, &m_budget);
+    advise.setmaxkbs(128);
+    ex.setAdvise(&advise);
+    int status = -1;
+    try {
+        m_budget.checkTime();
+        status = ex.doexec(cmd, args, nullptr, &tfile);
+        if (status != 0 && tfile.rfind("RECFILTERROR LIMIT ", 0) == 0) {
+            rtrimstring(tfile, "\n\r");
+            m_error = tfile;
+        }
+#ifndef _WIN32
+        else if (status != 0) {
+            // A Unix decompressor may have hit RLIMIT_FSIZE through a shell
+            // that returns a generic exit code. Check only its own scratch.
+            PathDirContents output(m_dir->dirname());
+            if (output.opendir()) {
+                while (output.readdir() != nullptr) {
+                    PathStat entry;
+                    if (output.filepropsat(&entry, false) == 0 &&
+                        entry.pst_type == PathStat::PST_REGULAR && entry.pst_size >= bytes) {
+                        m_error = "RECFILTERROR LIMIT decompressor reached the expanded-byte limit";
+                        break;
+                    }
+                }
+            }
+        }
+#endif
+        if (status == 0) {
+            rtrimstring(tfile, "\n\r");
+            if (!filterOutputFile(m_dir->dirname(), tfile))
+                throw FilterLimit("decompressor output path is outside its private directory");
+            auto size = path_filesize(tfile);
+            if (size < 0 || size > bytes)
+                throw FilterLimit("decompressed output exceeds expanded-byte limit");
+            m_budget.consumeBytes(size);
+            m_budget.consumeEntries(1);
+        }
+    } catch (const FilterLimit& error) {
+        m_error = string("RECFILTERROR LIMIT ") + error.what();
+        status = -1;
+    } catch (HandlerMaxSize) {
+        m_error = "RECFILTERROR LIMIT invalid decompressor output path";
+        status = -1;
+    }
     if (status || tfile.empty()) {
         LOGERR("uncompressfile: doexec: " << cmd << " " <<
                stringsToString(args) << " failed for [" <<
-               ifn << "] status 0x" << status << "\n");
+               ifn << "] " << m_error << " status " << status << "\n");
         if (!m_dir->wipe()) {
             LOGERR("uncompressfile: wipedir failed\n");
         }
         return false;
     }
-    rtrimstring(tfile, "\n\r");
     m_tfile = tfile;
     m_srcpath = ifn;
     return true;
@@ -136,7 +197,7 @@ Uncomp::~Uncomp()
 {
     LOGDEB0("Uncomp::~Uncomp: m_docache: " << m_docache << " m_dir " <<
             (m_dir?m_dir->dirname():"(null)") << "\n");
-    if (m_docache) {
+    if (m_docache && !m_srcpath.empty()) {
         std::unique_lock<std::mutex> lock(o_cache.m_lock);
         delete o_cache.m_dir;
         o_cache.m_dir = m_dir;

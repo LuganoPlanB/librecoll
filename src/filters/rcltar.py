@@ -7,44 +7,31 @@
 # bzipped tar-files at well.
 
 import os
-import sys
-from typing import List
 import posixpath
+import tarfile
 
 import rclexecm
-from archivextract import ArchiveExtractor
-
-try:
-    import tarfile
-except:
-    print("RECFILTERROR HELPERNOTFOUND python3:tarfile")
-    sys.exit(1)
-
+from archivextract import ArchiveExtractor, ArchiveInventory, check_member_size
 
 class TarExtractor(ArchiveExtractor):
     def __init__(self, em: rclexecm.RclExecM) -> None:
         super().__init__(em)
+        self.tar = None
 
-    def extractone(self, ipath: bytes) -> tuple[bool, bytes, bytes, int]:
+    def extractone(self, ipath: str) -> tuple[bool, bytes, bytes, int]:
         docdata = b""
         try:
-            info = self.tar.getmember(ipath)
-            if info.size > self.em.maxmembersize:
-                # skip
-                docdata = b""
-                self.em.rclog(f"extractone: entry {ipath!r} size {info.size} too big")
-                docdata = b""  # raise TarError("Member too big")
-            else:
-                f = self.tar.extractfile(ipath)
-                if f:
-                    docdata = f.read()
-                else:
-                    docdata = b""
+            info = self.members[ipath]
+            check_member_size(info.size, self.em)
+            with self.tar.extractfile(info) as f:
+                docdata = f.read(info.size)
+            if len(docdata) != info.size:
+                raise ValueError("truncated TAR member")
             self.em.setfield("filename", posixpath.basename(ipath))
             self.em.setfield("modificationdate", str(info.mtime))
             ok = True
         except Exception as err:
-            self.em.rclog(f"Exception: {err}")
+            self.em.extraction_error(f"TAR member extraction failed: {err}")
             ok = False
         iseof = rclexecm.RclExecM.noteof
         if self.currentindex >= self.namelistlen - 1:
@@ -56,33 +43,41 @@ class TarExtractor(ArchiveExtractor):
         return (ok, docdata, os.fsencode(ipath), iseof)
 
     def closefile(self):
-        self.tar = None
-        self.namen = []
+        if self.tar is not None:
+            self.tar.close()
+            self.tar = None
 
     def openfile(self, params):
+        self.closefile()
         self.currentindex = -1
         filename = params["filename"]
         self.namefilter.setforlocation(filename)
         try:
-            self.tar = tarfile.open(name=filename, mode="r")
-            self.namelistlen = len(self.tar.getmembers())
+            self.tar = tarfile.open(name=filename, mode="r:*")
+            self.members = {}
+            inventory = ArchiveInventory(self.em)
+            for entry in self.tar:
+                # Check before iterating to the next header, which may seek
+                # through all the intervening bytes of a compressed stream.
+                inventory.add(entry.name, entry.size)
+                if entry.isfile():
+                    if entry.name in self.members:
+                        raise ValueError("duplicate TAR member path")
+                    self.members[entry.name] = entry
+            self.names = list(self.members)
+            self.namelistlen = len(self.names)
+            inventory.report()
             return True
-        except:
+        except (OSError, ValueError, tarfile.TarError) as err:
+            self.closefile()
+            self.em.extraction_error(f"TAR open failed: {err}")
             return False
 
     def getipath(self, params):
-        ipath = os.fsdecode(params["ipath"])
-        ok, data, ipath, eof = self.extractone(ipath)
-        if ok:
-            return (ok, data, ipath, eof)
-        try:
-            ipath = ipath.decode("utf-8")
-            return self.extractone(ipath)
-        except Exception as err:
-            return (ok, data, ipath, eof)
+        return self.extractone(os.fsdecode(params["ipath"]))
 
     def getname(self, index):
-        return self.tar.getmembers()[index].name 
+        return self.names[index]
     # getnext from ArchiveExtractor
 
 

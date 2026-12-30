@@ -21,11 +21,12 @@
 import os
 import posixpath
 import datetime
+import stat
 
 from zipfile import ZipFile
 
 import rclexecm
-from archivextract import ArchiveExtractor
+from archivextract import ArchiveExtractor, ArchiveInventory, check_member_size
 
 # Note about file names (updated for python 3)
 #
@@ -99,16 +100,16 @@ class ZipExtractor(ArchiveExtractor):
 
     def extractone(self, ipath):
         # self.em.rclog(f"extractone: ipath [{ipath}]")
-        docdata = ""
+        docdata = b""
         try:
             info = self.zip.getinfo(ipath)
-            # There could be a 4GB Iso in the zip. We have to set a limit
-            if info.file_size > self.em.maxmembersize:
-                self.em.rclog("extractone: entry %s size %d too big" % (ipath, info.file_size))
-                docdata = ""
-                # raise BadZipfile()
-            else:
-                docdata = self.zip.read(ipath)
+            if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
+                raise ValueError("ZIP item is not a regular file")
+            check_member_size(info.file_size, self.em)
+            with self.zip.open(info) as member:
+                docdata = member.read(info.file_size + 1)
+            if len(docdata) != info.file_size:
+                raise ValueError("ZIP member does not match the archive header")
             try:
                 # We are assuming here that the zip uses forward slash separators, which is not
                 # necessarily the case. At worse, we'll get a wrong or no file name, which is
@@ -121,7 +122,7 @@ class ZipExtractor(ArchiveExtractor):
                 pass
             ok = True
         except Exception as err:
-            #self.em.rclog(f"{err}")
+            self.em.extraction_error(f"ZIP member extraction failed: {err}")
             ok = False
         iseof = rclexecm.RclExecM.noteof
         if self.currentindex >= self.namelistlen - 1:
@@ -161,24 +162,44 @@ class ZipExtractor(ArchiveExtractor):
             # has no such restriction. We might be able to use the filesystemencoding and
             # surrogateescape thingy, but let's leave well enough alone...
             self.f = open(self.filename, "rb")
-            self.zip = ZipFile(self.f, metadata_encoding = metadataencoding)
+            self.zip = ZipFile(self.f, metadata_encoding=metadataencoding)
         except Exception as err_1:
             # Sometimes, the detected encoding may be wrong and cause exceptions. Also
             # metadata_encoding is new in Python 3.11 or such, so we want a fallback
             try:
                 self.em.rclog("openfile: failed: [%s]" % err_1)
                 self.em.rclog("openfile: try again with default encoding")
+                self.closefile()
                 self.f = open(self.filename, "rb")
                 self.zip = ZipFile(self.f)
             except Exception as err_2:
-                self.em.rclog("openfile: failed again: [%s]" % err_2)
+                self.closefile()
+                self.em.extraction_error(f"ZIP open failed: {err_2}")
                 return False
-        self.namelistlen = len(self.zip.namelist())
-        return True
+        try:
+            inventory = ArchiveInventory(self.em)
+            names = set()
+            self.names = []
+            for entry in self.zip.infolist():
+                inventory.add(entry.orig_filename, entry.file_size)
+                if entry.is_dir() or stat.S_ISLNK(entry.external_attr >> 16):
+                    continue
+                if entry.filename in names or entry.filename != entry.orig_filename:
+                    raise ValueError("duplicate or invalid ZIP member path")
+                names.add(entry.filename)
+                self.names.append(entry.filename)
+            self.namelistlen = len(self.names)
+            inventory.report()
+            return True
+        except ValueError as err:
+            self.closefile()
+            self.em.extraction_error(f"ZIP open failed: {err}")
+            return False
         
     def getname(self, index):
-        return self.zip.infolist()[index].filename 
-    # getipath from ArchiveExtractor
+        return self.names[index]
+    def getipath(self, params):
+        return self.extractone(params["ipath"].decode("utf-8"))
     # getnext inherited from ArchiveExtractor
 
 

@@ -17,6 +17,8 @@
 #ifndef _CANCELCHECK_H_INCLUDED_
 #define _CANCELCHECK_H_INCLUDED_
 
+#include <atomic>
+
 /**
  * Common cancel checking mechanism
  *
@@ -40,16 +42,16 @@ class CancelCheck {
 public:
     static CancelCheck& instance();
     void setCancel(bool on = true) {
-        cancelRequested = on;
+        cancelRequested.store(on, std::memory_order_relaxed);
     }
     void checkCancel() {
-        if (cancelRequested) {
+        if (cancelState()) {
             throw CancelExcept();
         }
     }
-    bool cancelState() {return cancelRequested;}
+    bool cancelState() const { return cancelRequested.load(std::memory_order_relaxed); }
 private:
-    bool cancelRequested;
+    std::atomic<bool> cancelRequested;
 
     CancelCheck() : cancelRequested(false) {}
     CancelCheck& operator=(CancelCheck&);

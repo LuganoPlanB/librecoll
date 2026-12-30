@@ -4,16 +4,18 @@
 # MS-WINDOWS specific definitions for mimeconf
 #
 
-# Decompression: the windows version always uses 7z, no decompressor parameter is necessary
-application/gzip  =  uncompress rcluncomp.py 7z %f %t
-application/x-gzip  =  uncompress rcluncomp.py 7z %f %t
-application/x-compress = uncompress rcluncomp.py 7z %f %t
-application/x-bzip2 =  uncompress rcluncomp.py 7z %f %t
-application/x-xz = uncompress rcluncomp.py 7z %f %t
-application/x-lzma = uncompress rcluncomp.py 7z %f %t
+# Use the Windows 7-Zip helper for standalone compression streams.
+application/gzip = uncompress rcluncomp.py gzip %f %t
+application/x-gzip = uncompress rcluncomp.py gzip %f %t
+application/x-compress = uncompress rcluncomp.py z %f %t
+application/x-bzip2 = uncompress rcluncomp.py bzip2 %f %t
+application/x-xz = uncompress rcluncomp.py xz %f %t
+application/x-lzma = uncompress rcluncomp.py lzma %f %t
+application/x-zstd =
 
 
 [index]
+application/x-tar = execm rcltar.py
 # Types which we don't support on Windows at the moment. Most use a shell-script on UX.
 application/postscript =
 application/x-dvi =

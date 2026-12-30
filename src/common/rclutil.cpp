@@ -35,6 +35,7 @@
 #define NOGDI
 #include <windows.h>
 #include <Shlobj.h>
+#include <sddl.h>
 #include "safeunistd.h"
 
 #else // !_WIN32 ->
@@ -50,6 +51,7 @@
 #endif
 
 #include <mutex>
+#include <list>
 #include <map>
 #include <unordered_map>
 #include <vector>
@@ -167,7 +169,7 @@ static const string& path_wingetrcltmpdir()
     return tdir;
 }
 
-static bool path_gettempfilename(string& filename, string&)
+static bool path_gettempfilename(string& filename, string& reason)
 {
     string tdir = tmplocation();
     LOGDEB0("path_gettempfilename: tdir: [" << tdir << "]\n");
@@ -175,12 +177,16 @@ static bool path_gettempfilename(string& filename, string&)
 
     wchar_t buf[MAX_PATH + 1];
     static wchar_t prefix[]{L"rcl"};
-    GetTempFileNameW(dbuf.get(), prefix, 0, buf);
+    if (!GetTempFileNameW(dbuf.get(), prefix, 0, buf)) {
+        reason = "GetTempFileNameW failed: " + std::to_string(GetLastError());
+        return false;
+    }
     wchartoutf8(buf, filename);
 
     // Windows will have created a temp file, we delete it.
     if (!DeleteFileW(buf)) {
-        LOGSYSERR("path_wingettempfilename", "DeleteFileW", filename);
+        reason = "DeleteFileW failed: " + std::to_string(GetLastError());
+        return false;
     } else {
         LOGDEB1("path_wingettempfilename: DeleteFile " << filename << " Ok\n");
     }
@@ -589,12 +595,30 @@ bool maketmpdir(string& tdir, string& reason)
     if (!path_gettempfilename(tdir, reason)) {
         return false;
     }
+    // Install the private ACL as part of the create operation. If another
+    // process took this name, CreateDirectoryW fails without reusing it.
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)", SDDL_REVISION_1, &descriptor, nullptr)) {
+        reason = "temporary directory security descriptor failed: " + std::to_string(GetLastError());
+        tdir.clear();
+        return false;
+    }
+    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+    auto wide = utf8towchar(tdir);
+    bool created = CreateDirectoryW(wide.get(), &security) != FALSE;
+    if (!created)
+        reason = "CreateDirectoryW failed: " + std::to_string(GetLastError());
+    LocalFree(descriptor);
+    if (!created)
+        tdir.clear();
+    return created;
 #endif
 
     // At this point the directory does not exist yet except if we used
     // mkdtemp
 
-#if !defined(HAVE_MKDTEMP) || defined(_WIN32)
+#if !defined(HAVE_MKDTEMP) && !defined(_WIN32)
     if (!path_makepath(tdir, 0700)) {
         reason = string("maketmpdir: mkdir ") + tdir + " failed";
         tdir.erase();

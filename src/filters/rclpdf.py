@@ -28,14 +28,13 @@ import sys
 import re
 import urllib.request
 import subprocess
-import tempfile
 import glob
 import traceback
-import atexit
-import signal
+from io import BytesIO
 
 import rclexecm
 import rclconfig
+from archivextract import ArchiveInventory
 
 _mswindows = sys.platform == "win32"
 
@@ -70,46 +69,8 @@ try:
 except:
     pass
 
-tmpdir = None
 
 
-def finalcleanup():
-    global tmpdir
-    if tmpdir:
-        del tmpdir
-        tmpdir = None
-
-
-ocrproc = None
-
-
-def signal_handler(signal, frame):
-    global ocrproc
-    if ocrproc:
-        ocrproc.wait()
-        ocrproc = None
-    sys.exit(1)
-
-
-atexit.register(finalcleanup)
-
-# Not all signals necessary exist on all systems, use catch
-try:
-    signal.signal(signal.SIGHUP, signal_handler)
-except:
-    pass
-try:
-    signal.signal(signal.SIGINT, signal_handler)
-except:
-    pass
-try:
-    signal.signal(signal.SIGQUIT, signal_handler)
-except:
-    pass
-try:
-    signal.signal(signal.SIGTERM, signal_handler)
-except:
-    pass
 
 ## Special case utility: extract text between <pre> and </pre> from pdftohtml output. This is
 ## only used if pdfforceocr is set, which really of rare use, which is why we chose the
@@ -206,8 +167,6 @@ class PDFExtractor:
         cf_attach = self.config.getConfParam("pdfattach")
         if cf_attach is None or rclexecm.configparamtrue(cf_attach):
             self.pdfdetach = poppler_tool("pdfdetach")
-        if self.pdfdetach:
-            self.maybemaketmpdir()
 
     def _popplerutilversion(self, tool):
         try:
@@ -271,28 +230,41 @@ class PDFExtractor:
                 EMF = None
                 pass
 
-    # Extract all attachments if any into temporary directory
+    @property
+    def output_limit(self):
+        return min(self.em.budgetbytes, self.em.maxmembersize)
+
+    # Inventory attachments without letting PDF names control output paths.
     def extractAttach(self):
         if self.attextractdone:
             return True
         self.attextractdone = True
 
-        global tmpdir
-        if not tmpdir or not self.pdfdetach:
+        if not self.pdfdetach:
             # no big deal
             return True
         try:
-            tmpdir.vacuumdir()
-            subprocess.check_call(
-                [self.pdfdetach, "-saveall", "-o", tmpdir.getpath(), self.filename],
-                stdout=sys.stderr,
-            )
-            self.attachlist = sorted(os.listdir(tmpdir.getpath()))
+            listing = rclexecm.bounded_output(
+                [self.pdfdetach, "-list", "-enc", "UTF-8", self.filename], self.output_limit,
+            ).decode("utf-8").splitlines()
+        except subprocess.CalledProcessError:
+            # The main text extraction reports protected or unreadable PDFs.
             return True
-        except Exception as e:
-            self.em.rclog("extractAttach: failed: %s" % e)
-            # Return true anyway, pdf attachments are no big deal
-            return True
+        count = re.fullmatch(r"(\d+) embedded files?", listing[0]) if listing else None
+        if not count or int(count[1]) != len(listing) - 1:
+            raise ValueError("invalid PDF attachment listing")
+        attachments = {}
+        inventory = ArchiveInventory(self.em)
+        for index, line in enumerate(listing[1:], 1):
+            number, separator, name = line.partition(": ")
+            if not separator or number != str(index) or name in attachments:
+                raise ValueError("invalid or duplicate PDF attachment name")
+            inventory.add(name)
+            attachments[name] = index
+        self.attachments = attachments
+        self.attachlist = sorted(attachments)
+        inventory.report()
+        return True
 
     # Extract PDF custom properties into a dict. Only works with newer pdfinfo versions
     def _customfields(self):
@@ -300,11 +272,9 @@ class PDFExtractor:
             return {}
         try:
             fields = {}
-            output = subprocess.check_output(
-                [self.pdfinfo, "-custom", self.filename],
-                stderr=subprocess.STDOUT,
-                encoding="utf-8",
-            )
+            output = rclexecm.bounded_output(
+                [self.pdfinfo, "-custom", self.filename], self.output_limit, stderr=subprocess.STDOUT,
+            ).decode("utf-8")
             for line in output.split("\n"):
                 colon = line.find(":")
                 if colon > 0:
@@ -321,7 +291,9 @@ class PDFExtractor:
                     ):
                         fields[fld] = value
             return fields
-        except:
+        except rclexecm.ExtractionLimit:
+            raise
+        except (OSError, ValueError, subprocess.CalledProcessError):
             return {}
 
     # pdftotext (used to?) badly escape text inside the header
@@ -432,7 +404,7 @@ class PDFExtractor:
         emf = EMF.MetaFixer() if EMF else None
 
         # Execute pdfinfo and extract the XML packet
-        all = subprocess.check_output([self.pdfinfo, "-meta", self.filename])
+        all = rclexecm.bounded_output([self.pdfinfo, "-meta", self.filename], self.output_limit)
         res = self.re_xmlpacket.search(all)
         xml = res.group(1) if res else ""
         # self.em.rclog(f"extrameta: XML: [{xml}]")
@@ -517,29 +489,6 @@ class PDFExtractor:
         else:
             return html
 
-    def maybemaketmpdir(self):
-        global tmpdir
-        if tmpdir:
-            if not tmpdir.vacuumdir():
-                self.em.rclog("openfile: vacuumdir %s failed" % tmpdir.getpath())
-                return False
-        else:
-            tmpdir = rclexecm.SafeTmpDir("rclpdf", self.em)
-            # self.em.rclog("Using temporary directory %s" % tmpdir.getpath())
-            if self.pdfdetach and re.match(r"/snap/", self.pdfdetach):
-                # We used to perform this test because pdftk was a snap package on
-                # ubuntu. Don't know if this can be the case for pdfdetach (poppler-utils), but
-                # the test won't hurt anyway. Check that tmpdir belongs to the user as snap
-                # commands can't use /tmp to share files. Don't generate an error as this only
-                # affects attachment extraction
-                ok = False
-                if "TMPDIR" in os.environ:
-                    st = os.stat(os.environ["TMPDIR"])
-                    if st.st_uid == os.getuid():
-                        ok = True
-                if not ok:
-                    self.em.rclog("pdfdetach is a snap command and needs TMPDIR to be owned by you")
-
     def _process_annotations(self, html):
         try:
             # Note: can't directly use the path as it's binary and poppler's
@@ -616,7 +565,7 @@ class PDFExtractor:
     def _process_outline(self):
         import xml.sax
 
-        data = subprocess.check_output(
+        data = rclexecm.bounded_output(
             [
                 self.pdftohtml,
                 "-i",
@@ -626,7 +575,7 @@ class PDFExtractor:
                 "-xml",
                 "-stdout",
                 self.filename,
-            ]
+            ], self.output_limit
         )
 
         class OutlineHandler(xml.sax.ContentHandler):
@@ -668,18 +617,15 @@ class PDFExtractor:
         else:
             eof = rclexecm.RclExecM.noteof
 
-        process = subprocess.Popen(
-            [self.pdftotext, "-htmlmeta", "-enc", "UTF-8", "-eol", "unix", "-q", self.filename, "-"],
-            stdout=subprocess.PIPE,
-        )
-
-        html, isempty = self._fixhtml(process.stdout)
-        # self.em.rclog("ISEMPTY: %d : data: \n%s" % (isempty, html))
-        process.stdout.close()
-        status = process.wait()
-        if status:
-            self.em.rclog(f"pdftotext failed for {self.filename} status {status}")
+        try:
+            data = rclexecm.bounded_output(
+                [self.pdftotext, "-htmlmeta", "-enc", "UTF-8", "-eol", "unix", "-q", self.filename, "-"],
+                self.output_limit,
+            )
+        except subprocess.CalledProcessError as error:
+            self.em.extraction_error(f"pdftotext failed for {self.filename} status {error.returncode}")
             return (False, "", "", rclexecm.RclExecM.eofnow)
+        html, isempty = self._fixhtml(BytesIO(data))
 
         self.config.setKeyDir(os.path.dirname(self.filename))
         forceocr = rclexecm.configparamtrue(self.config.getConfParam("pdfforceocr"))
@@ -687,12 +633,11 @@ class PDFExtractor:
             if rclexecm.configparamtrue(self.config.getConfParam("pdfocr")):
                 cmd = [sys.executable, os.path.join(_execdir, "rclocr.py"), self.filename, ]
                 try:
-                    global ocrproc
-                    ocrproc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
-                    data, stderr = ocrproc.communicate()
-                    ocrproc = None
+                    data = rclexecm.bounded_output(cmd, self.output_limit)
                     bef,pre,aft = _splithtml(html)
                     html = bef + pre + rclexecm.htmlescape(data) + aft
+                except rclexecm.ExtractionLimit:
+                    raise
                 except Exception as e:
                     self.em.rclog(f"{cmd} failed: {e}")
                     pass
@@ -700,6 +645,8 @@ class PDFExtractor:
         if self.extrameta:
             try:
                 html = self._setextrameta(html)
+            except rclexecm.ExtractionLimit:
+                raise
             except Exception as err:
                 self.em.rclog(f"Metadata extraction failed: {err} {traceback.format_exc()}")
 
@@ -707,6 +654,8 @@ class PDFExtractor:
             try:
                 outlinetext = self._process_outline()
                 html = self._injectmeta(html, [("description", outlinetext),])
+            except rclexecm.ExtractionLimit:
+                raise
             except Exception as err:
                 self.em.rclog(f"Outline extraction failed: {err} {traceback.format_exc()}")
 
@@ -725,16 +674,33 @@ class PDFExtractor:
                 return (False, "", "", rclexecm.RclExecM.eofnow)
         if type(ipath) != type(""):
             ipath = ipath.decode("utf-8")
-        path = os.path.join(tmpdir.getpath(), ipath)
-        if os.path.isfile(path):
-            f = open(path, "rb")
-            docdata = f.read()
-            f.close()
+        if ipath not in self.attachments:
+            raise ValueError("unknown PDF attachment")
+        docdata = self.attachment_data(self.attachments[ipath])
         if self.currentindex == len(self.attachlist) - 1:
             eof = rclexecm.RclExecM.eofnext
         else:
             eof = rclexecm.RclExecM.noteof
         return (True, docdata, ipath, eof)
+
+    def attachment_data(self, index):
+        prefix = [self.pdfdetach, "-save", str(index), "-o"]
+        if _mswindows:
+            # The pinned bundle's pdfdetach supports binary stdout for -o -.
+            return rclexecm.bounded_output([*prefix, "-", self.filename], self.output_limit)
+        # Upstream pdfdetach can open an inherited descriptor as its output
+        # file. The descriptor refers to a pipe, with no regular-file spool.
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb") as stream:
+            command = [*prefix, f"/dev/fd/{write_fd}", self.filename]
+            try:
+                child = subprocess.Popen(
+                    command, pass_fds=(write_fd,), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                )
+            finally:
+                os.close(write_fd)
+            with child:
+                return rclexecm.read_converter_output(child, stream, command, self.output_limit)
 
     ###### File type handler api, used by rclexecm ---------->
     def openfile(self, params):
@@ -747,6 +713,8 @@ class PDFExtractor:
         # self.em.rclog("openfile: [%s]" % self.filename)
         self.currentindex = -1
         self.attextractdone = False
+        self.attachments = {}
+        self.attachlist = []
 
         if self.pdfdetach:
             preview = os.environ.get("RECOLL_FILTER_FORPREVIEW", "no")
@@ -788,7 +756,7 @@ class PDFExtractor:
                 # self.em.rclog("getnext: returning ok for [%s]" % ipath)
                 return (ok, data, ipath, eof)
             except Exception as ex:
-                self.em.rclog(
+                self.em.extraction_error(
                     "getnext: extractone failed for index %d: %s"
                     % (self.currentindex, ex)
                 )

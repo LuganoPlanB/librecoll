@@ -38,6 +38,10 @@ using std::vector;
 #include "rcldoc.h"
 #include "execmd.h"
 #include "conftree.h"
+#include "extrameta.h"
+#include "filterbudget.h"
+#include "mh_exec.h"
+#include "rclutil.h"
 #ifdef ENABLE_MOOBFS
 #include "moobfsxattrs.h"
 #endif // ENABLE_MOOBFS
@@ -177,7 +181,7 @@ void docFieldsFromXattrs(RclConfig *cfg, const map<string, string>& xfields, Rcl
     }
 }
 
-void reapMetaCmds(RclConfig* cfg, const string& path, map<string, string>& cfields)
+void reapMetaCmds(RclConfig* cfg, const string& path, map<string, string>& cfields, FilterBudget& budget)
 {
     const auto& reapers = cfg->getMDReapers();
     if (reapers.empty())
@@ -191,8 +195,25 @@ void reapMetaCmds(RclConfig* cfg, const string& path, map<string, string>& cfiel
             cmd.push_back(s);
         }
         string output;
-        if (ExecCmd::backtick(cmd, output)) {
-            cfields[reaper.fieldname] =  output;
+        TempDir work;
+        if (!work.ok())
+            throw FilterLimit("could not create a private metadata filter directory");
+        ExecCmd command(ExecCmd::EXF_FILTER);
+        configureFilterDirectory(command, work.dirname());
+        int memory = 0;
+        cfg->getConfParam("filtermaxmbytes", &memory);
+        command.setrlimit_as(memory);
+        command.setFileSizeLimit(budget.bytes());
+        MEAdv advise(0, &budget, true);
+        advise.setmaxkbs(budget.memberKbytes());
+        command.setAdvise(&advise);
+        command.setTimeout(100);
+        try {
+            budget.checkTime();
+            if (command.doexec(cmd, nullptr, &output) == 0)
+                cfields[reaper.fieldname] = std::move(output);
+        } catch (HandlerMaxSize) {
+            throw FilterLimit("external metadata exceeds membermaxkbs");
         }
     }
 }

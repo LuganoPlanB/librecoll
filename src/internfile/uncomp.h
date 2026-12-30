@@ -23,6 +23,7 @@
 
 #include "pathut.h"
 #include "rclutil.h"
+#include "filterbudget.h"
 
 /// Uncompression script interface.
 class Uncomp {
@@ -40,12 +41,16 @@ public:
     bool uncompressfile(const std::string& ifn, 
                         const std::vector<std::string>& cmdv,
                         std::string& tfile);
+    FilterBudget& budget() { return m_budget; }
+    const std::string& getError() const { return m_error; }
     static void clearcache();
     
 private:
     TempDir *m_dir{0};
     std::string   m_tfile;
     std::string   m_srcpath;
+    std::string m_error;
+    FilterBudget m_budget;
     bool m_docache;
 
     class UncompCache {

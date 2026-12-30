@@ -140,12 +140,14 @@ jobs:
         working-directory: src
         run: meson compile -C build-headless
 
-      - name: Acquire pinned PDF and document dependencies
+      - name: Acquire pinned PDF, document and archive dependencies
         shell: pwsh
         run: |
           python packaging/windows/pdf_inputs.py --arch "${{ matrix.arch }}" --output (Join-Path $env:RUNNER_TEMP "recoll-pdf")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/windows/document_inputs.py --arch "${{ matrix.arch }}" --output (Join-Path $env:RUNNER_TEMP "recoll-documents")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/windows/archive_inputs.py --arch "${{ matrix.arch }}" --output (Join-Path $env:RUNNER_TEMP "recoll-archives")
 
       - name: Package binaries and standalone runtime
         shell: pwsh
@@ -166,6 +168,7 @@ jobs:
             --source . --build src/build-headless --installed $installed --crt $crt[0].FullName `
             --embedded $embedded --pdf-inputs (Join-Path $env:RUNNER_TEMP "recoll-pdf") `
             --doc-inputs (Join-Path $env:RUNNER_TEMP "recoll-documents") `
+            --archive-inputs (Join-Path $env:RUNNER_TEMP "recoll-archives") `
             --output $dist --arch "${{ matrix.arch }}" --readobj $llvm --tar $tar
 
       - name: Check packaged help and import during build
@@ -175,7 +178,7 @@ jobs:
           python -IB packaging/windows/runtime_probe.py --build-check --arch "${{ matrix.arch }}" `
             --package $dist --report (Join-Path $env:RUNNER_TEMP "recoll-runtime-build-check.json")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & (Join-Path $dist "Share\filters\python\python.exe") -IB -c "from lxml import etree; import yaml; print(etree.LXML_VERSION, yaml.__version__)"
+          & (Join-Path $dist "Share\filters\python\python.exe") -IB -c "from lxml import etree; import yaml, py7zr; print(etree.LXML_VERSION, yaml.__version__, py7zr.__version__)"
 
       - name: Create release archive
         shell: pwsh

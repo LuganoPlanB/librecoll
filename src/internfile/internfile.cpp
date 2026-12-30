@@ -38,6 +38,7 @@ using namespace std;
 // #define LOGGER_LOCAL_LOGINC 4
 #include "log.h"
 #include "mimehandler.h"
+#include "mh_execm.h"
 #include "pathut.h"
 #include "rclconfig.h"
 #include "mh_html.h"
@@ -139,7 +140,9 @@ FileInterner::FileInterner(const string &fn, const struct PathStat& stp,
         return;
     }
     initcommon(cnf, flags);
+    std::unique_ptr<Uncomp> state(m_uncomp);
     init(fn, stp, cnf, flags, imime);
+    state.release();
 }
 
 // Note that we always succeed (set m_ok = true), except in internal
@@ -210,6 +213,7 @@ void FileInterner::init(const string &f, const struct PathStat& stp,
                 maxkbs < 0 || stp.pst_type == PathStat::PST_INVALID ||
                 int(stp.pst_size / 1024) < maxkbs) {
                 if (!m_uncomp->uncompressfile(m_fn, ucmd, m_tfile)) {
+                    m_reason = m_uncomp->getError();
                     m_ok = true;
                     return;
                 }
@@ -246,7 +250,14 @@ void FileInterner::init(const string &f, const struct PathStat& stp,
         reapXAttrs(m_cfg, f, m_XAttrsFields);
 
     // Gather metadata from external commands as configured.
-    reapMetaCmds(m_cfg, f, m_cmdFields);
+    try {
+        reapMetaCmds(m_cfg, f, m_cmdFields, m_uncomp->budget());
+    } catch (const FilterLimit& error) {
+        m_reason = string("RECFILTERROR LIMIT ") + error.what();
+        LOGERR("FileInterner: [" << m_fn << "] " << m_reason << "\n");
+        m_ok = true;
+        return;
+    }
 
     m_mimetype = l_mime;
 
@@ -261,6 +272,8 @@ void FileInterner::init(const string &f, const struct PathStat& stp,
     }
     df->set_property(Dijon::Filter::OPERATING_MODE, m_forPreview ? "view" : "index");
     df->set_property(Dijon::Filter::DJF_UDI, udi);
+    if (auto *external = dynamic_cast<MimeHandlerExec *>(df))
+        external->setFilterBudget(&m_uncomp->budget());
 
     df->set_docsize(docsize);
     // Don't process init errors here: doing it later allows indexing
@@ -277,7 +290,9 @@ FileInterner::FileInterner(const string &data, RclConfig *cnf,
 {
     LOGDEB0("FileInterner::FileInterner(data)\n");
     initcommon(cnf, flags);
+    std::unique_ptr<Uncomp> state(m_uncomp);
     init(data, cnf, flags, imime);
+    state.release();
 }
 
 void FileInterner::init(const string &data, RclConfig *, int, const string& imime)
@@ -298,7 +313,8 @@ void FileInterner::init(const string &data, RclConfig *, int, const string& imim
         return;
     }
     df->set_property(Dijon::Filter::OPERATING_MODE, m_forPreview ? "view" : "index");
-
+    if (auto *external = dynamic_cast<MimeHandlerExec *>(df))
+        external->setFilterBudget(&m_uncomp->budget());
     df->set_docsize(data.length());
     if (df->is_data_input_ok(Dijon::Filter::DOCUMENT_STRING)) {
         (void)df->set_document_string(m_mimetype, data);
@@ -322,7 +338,6 @@ void FileInterner::initcommon(RclConfig *cnf, int flags)
 {
     m_cfg = cnf;
     m_forPreview = ((flags & FIF_forPreview) != 0);
-    m_uncomp = new Uncomp(m_forPreview);
     // Initialize handler stack.
     m_handlers.reserve(MAXHANDLERS);
     for (unsigned int i = 0; i < MAXHANDLERS; i++)
@@ -331,21 +346,28 @@ void FileInterner::initcommon(RclConfig *cnf, int flags)
     m_noxattrs = false;
     m_cfg->getConfParam("noxattrfields", &m_noxattrs);
     m_direct = false;
+    // Keep extraction state behind the existing private pointer.
+    auto state = std::make_unique<Uncomp>(m_forPreview);
+    state->budget().start(cnf);
+    m_uncomp = state.release();
 }
 
 FileInterner::FileInterner(const Rcl::Doc& idoc, RclConfig *cnf, int flags)
 {
     LOGDEB0("FileInterner::FileInterner(idoc)\n");
     initcommon(cnf, flags);
+    std::unique_ptr<Uncomp> state(m_uncomp);
 
     std::unique_ptr<DocFetcher> fetcher(docFetcherMake(cnf, idoc));
     if (!fetcher) {
         LOGERR("FileInterner:: no backend\n");
+        m_uncomp = nullptr;
         return;
     }
     DocFetcher::RawDoc rawdoc;
     if (!fetcher->fetch(cnf, idoc, rawdoc)) {
         LOGERR("FileInterner:: fetcher failed\n");
+        m_uncomp = nullptr;
         return;
     }
     switch (rawdoc.kind) {
@@ -365,7 +387,7 @@ FileInterner::FileInterner(const Rcl::Doc& idoc, RclConfig *cnf, int flags)
     default:
         LOGERR("FileInterner::FileInterner(idoc): bad rawdoc kind ??\n");
     }
-    return;
+    state.release();
 }
 
 FileInterner::ErrorPossibleCause FileInterner::tryGetReason(RclConfig *cnf,
@@ -400,9 +422,8 @@ bool FileInterner::makesig(RclConfig *cnf, const Rcl::Doc& idoc, string& sig)
 
 FileInterner::~FileInterner()
 {
-    for (auto& entry: m_handlers) {
-        returnMimeHandler(entry);
-    }
+    while (!m_handlers.empty())
+        popHandler();
     delete m_uncomp;
     // m_tempfiles will take care of itself
 }
@@ -697,11 +718,11 @@ void FileInterner::popHandler()
     if (m_handlers.empty())
         return;
     size_t i = m_handlers.size() - 1;
+    returnMimeHandler(m_handlers.back());
     if (m_tmpflgs[i]) {
         m_tempfiles.pop_back();
         m_tmpflgs[i] = false;
     }
-    returnMimeHandler(m_handlers.back());
     m_handlers.pop_back();
 }
 
@@ -727,24 +748,35 @@ int FileInterner::addHandler()
         }
     }
 
+    size_t depth = 1;
+    for (const auto& handler : m_handlers) {
+        const auto& attrs = handler->get_meta_data();
+        const auto part = attrs.find(cstr_dj_keyipath);
+        if (part != attrs.end() && !part->second.empty())
+            ++depth;
+    }
+    auto& budget = m_uncomp->budget();
+    budget.checkDepth(depth);
+    if (isdatapath) {
+        const auto output = docdata.find(cstr_dj_keycontent);
+        auto *worker = dynamic_cast<const MimeHandlerExecMultiple *>(m_handlers.back());
+        if (!worker || output == docdata.end() ||
+            !filterOutputFile(worker->filterDirectory(), output->second))
+            throw FilterLimit("filter output path is outside its private directory");
+        budget.consumeBytes(path_filesize(output->second));
+    }
+
     // If we find a document of the target type (text/plain in
     // general), we're done decoding. If we hit text/plain, we're done
     // in any case
-    if (!stringicmp(mimetype, m_targetMType) || 
-        !stringicmp(mimetype, cstr_textplain)) {
+    if (!isdatapath && (!stringicmp(mimetype, m_targetMType) ||
+                        !stringicmp(mimetype, cstr_textplain))) {
         m_reachedMType = mimetype;
         LOGDEB1("FileInterner::addHandler: target reached\n");
         return ADD_BREAK;
     }
 
     // We need to stack another handler. Check stack size
-    if (m_handlers.size() >= MAXHANDLERS) {
-        // Stack too big. Skip this and go on to check if there is
-        // something else in the current back()
-        LOGERR("FileInterner::addHandler: stack too high\n");
-        return ADD_CONTINUE;
-    }
-
     // We must not filter out HTML when it is an intermediate
     // conversion format. We discriminate between e.g. an HTML email
     // attachment (needs filtering) and a result of pdf conversion
@@ -753,6 +785,10 @@ int FileInterner::addHandler()
     // collectIpathAndMT).
     string ipathel;
     getKeyValue(docdata, cstr_dj_keyipath, ipathel);
+    // The limit counts actual nested documents, not format-conversion steps.
+    // The existing stack ceiling remains a backstop against conversion loops.
+    if (m_handlers.size() >= MAXHANDLERS)
+        throw FilterLimit("item handler-stack limit exceeded");
     bool dofilter = !m_forPreview &&
         (mimetype.compare(cstr_texthtml) || !ipathel.empty());
     RecollFilter *newflt = getMimeHandler(mimetype, m_cfg, dofilter, m_fn);
@@ -775,6 +811,8 @@ int FileInterner::addHandler()
         if (it != docdata.end())
             txt = &it->second;
     }
+    if (auto *external = dynamic_cast<MimeHandlerExec *>(newflt))
+        external->setFilterBudget(&budget);
     bool setres = false;
     newflt->set_docsize(txt->length());
     if (!isdatapath && newflt->is_data_input_ok(Dijon::Filter::DOCUMENT_STRING)) {
@@ -820,7 +858,7 @@ void FileInterner::processNextDocError(Rcl::Doc &doc)
            doc.mimetype << " " << m_reason << "\n");
 }
 
-FileInterner::Status FileInterner::internfile(Rcl::Doc& doc, const string& ipath)
+FileInterner::Status FileInterner::internfile(Rcl::Doc& doc, const string& ipath) try
 {
     LOGDEB("FileInterner::internfile. ipath [" << ipath << "]\n");
 
@@ -855,7 +893,7 @@ FileInterner::Status FileInterner::internfile(Rcl::Doc& doc, const string& ipath
     // security in the form of a maximum handler stack size.
     int loop = 0;
     while (!m_handlers.empty()) {
-        CancelCheck::instance().checkCancel();
+        m_uncomp->budget().checkTime();
         if (loop++ > 1000) {
             LOGERR("FileInterner:: looping!\n");
             return FIError;
@@ -992,6 +1030,12 @@ breakloop:
         return FIDone;
     else 
         return FIAgain;
+} catch (const FilterLimit& error) {
+    m_reason = string("RECFILTERROR LIMIT ") + error.what();
+    LOGERR("FileInterner: [" << m_fn << "] " << m_reason << "\n");
+    while (!m_handlers.empty())
+        popHandler();
+    return FIError;
 }
 
 bool FileInterner::tempFileForMT(TempFile& otemp, RclConfig* cnf, 
@@ -1191,6 +1235,7 @@ bool FileInterner::maybeUncompressToTemp(TempFile& temp, const string& fn,
     }
 
     Uncomp uncomp;
+    uncomp.budget().start(cnf);
     string uncomped;
     if (!uncomp.uncompressfile(fn, ucmd, uncomped)) {
         return false;

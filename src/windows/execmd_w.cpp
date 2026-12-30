@@ -135,6 +135,12 @@ static wchar_t *mergeEnvironment(const std::unordered_map<string, string>& adden
 
     // Merge our values
     for (const auto& [nm, val] : addenv) {
+        for (auto entry = envirmap.begin(); entry != envirmap.end();) {
+            if (stringlowercmp(entry->first, nm) == 0)
+                entry = envirmap.erase(entry);
+            else
+                ++entry;
+        }
         envirmap[nm] = val;
     }
 
@@ -290,6 +296,8 @@ public:
     size_t m_bufoffs;    // Pointer to current 1st byte of useful data
     bool             m_killRequest;
     string           m_stderrFile;
+    string           m_workDir;
+    HANDLE           m_job{NULL};
     HANDLE           m_hOutputRead;
     HANDLE           m_hInputWrite;
     OVERLAPPED       m_oOutputRead;
@@ -303,6 +311,7 @@ public:
         m_buf.resize(0);
         m_bufoffs = 0;
         m_killRequest = false;
+        m_job = NULL;
         m_hOutputRead = NULL;
         m_hInputWrite = NULL;
         memset(&m_oOutputRead, 0, sizeof(m_oOutputRead));
@@ -390,7 +399,28 @@ public:
         if (m_parent->m_oInputWrite.hEvent)
             CloseHandle(m_parent->m_oInputWrite.hEvent);
 
-        if (m_parent->m_piProcInfo.hProcess) {
+        if (m_parent->m_job) {
+            if (!TerminateJobObject(m_parent->m_job, 0xffff))
+                printError("ExecCmd: TerminateJobObject");
+            // Wait for descendants to release files before their directory
+            // is removed. Closing the job is the kill-on-close fallback.
+            for (int attempt = 0; attempt < 250; ++attempt) {
+                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+                if (!QueryInformationJobObject(m_parent->m_job, JobObjectBasicAccountingInformation,
+                                               &accounting, sizeof(accounting), NULL)) {
+                    printError("ExecCmd: QueryInformationJobObject");
+                    break;
+                }
+                if (accounting.ActiveProcesses == 0)
+                    break;
+                Sleep(20);
+            }
+            CloseHandle(m_parent->m_job);
+            if (m_parent->m_piProcInfo.hProcess) {
+                WaitForSingleObject(m_parent->m_piProcInfo.hProcess, 5000);
+                CloseHandle(m_parent->m_piProcInfo.hProcess);
+            }
+        } else if (m_parent->m_piProcInfo.hProcess) {
             BOOL bSuccess = sendIntr(m_parent->m_piProcInfo.dwProcessId);
             if (bSuccess) {
                 // Give it a chance, then terminate
@@ -508,6 +538,13 @@ void ExecCmd::setTimeout(int mS)
 void ExecCmd::setStderr(const std::string& stderrFile)
 {
     m->m_stderrFile = stderrFile;
+}
+void ExecCmd::setWorkDir(const string& directory)
+{
+    m->m_workDir = directory;
+}
+void ExecCmd::setFileSizeLimit(std::int64_t)
+{
 }
 
 pid_t ExecCmd::getChildPid()
@@ -766,6 +803,21 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
 
     // Arm clean up. This will be disabled before a success return.
     ExecCmdRsrc cleaner(this->m);
+
+    if (m->m_flags & EXF_FILTER) {
+        m->m_job = CreateJobObjectW(NULL, NULL);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (m->m_rlimit_as_mbytes > 0) {
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
+            limits.JobMemoryLimit = SIZE_T(m->m_rlimit_as_mbytes) * 1024 * 1024;
+        }
+        if (!m->m_job ||
+            !SetInformationJobObject(m->m_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+            printError("ExecCmd: configure filter job");
+            return -1;
+        }
+    }
     
     string cmdline = argvToCmdLine(cmd, args);
 
@@ -805,9 +857,12 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
 
     wchar_t *envir = mergeEnvironment(m->m_env);
     int flags = CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
+    if (m->m_job)
+        flags |= CREATE_SUSPENDED;
     // Create the child process. 
     LOGDEB("ExecCmd:startExec: cmdline [" << cmdline << "]\n");
     auto wcmdline = utf8towchar(cmdline);
+    auto workdir = utf8towchar(m->m_workDir);
     bSuccess = CreateProcessW(NULL,         // app name
                               wcmdline.get(),     // command line
                               NULL,         // process security attributes
@@ -815,11 +870,18 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
                               TRUE,         // handles are inherited
                               flags,        // creation flags
                               envir,        // Merged environment
-                              NULL,         // use parent's current directory
+                              m->m_workDir.empty() ? NULL : workdir.get(),
                               &siStartInfo, // STARTUPINFO pointer
                               &m->m_piProcInfo); // PROCESS_INFORMATION
     if (!bSuccess) {
         printError("ExecCmd::doexec: CreateProcess");
+    } else if (m->m_job &&
+               (!AssignProcessToJobObject(m->m_job, m->m_piProcInfo.hProcess) ||
+                ResumeThread(m->m_piProcInfo.hThread) == DWORD(-1))) {
+        // On assignment failure the suspended process is outside our job.
+        printError("ExecCmd: start filter in job");
+        TerminateProcess(m->m_piProcInfo.hProcess, 0xffff);
+        bSuccess = FALSE;
     }
     
     free(envir);
@@ -835,6 +897,13 @@ int ExecCmd::startExec(const string &cmd, const vector<string>& args, bool has_i
         cleaner.inactivate();
     }
     return bSuccess ? 0 : -1;
+}
+
+static void cancelPipeIo(HANDLE pipe, OVERLAPPED& operation)
+{
+    CancelIoEx(pipe, &operation);
+    DWORD transferred;
+    GetOverlappedResult(pipe, &operation, &transferred, TRUE);
 }
 
 // Send data to the child.
@@ -855,6 +924,17 @@ int ExecCmd::send(const string& data)
     }
 
     WaitResult waitRes = Wait(m->m_oInputWrite.hEvent, m->m_timeoutMs);
+    if (m->m_flags & EXF_FILTER) {
+        while (waitRes == Timeout && !m->m_killRequest && m->m_advise) {
+            try {
+                m->m_advise->newData(0);
+            } catch (...) {
+                cancelPipeIo(m->m_hInputWrite, m->m_oInputWrite);
+                throw;
+            }
+            waitRes = Wait(m->m_oInputWrite.hEvent, m->m_timeoutMs);
+        }
+    }
     DWORD dwWritten;
     if (waitRes == Ok) {
         if (!GetOverlappedResult(m->m_hInputWrite, &m->m_oInputWrite, &dwWritten, TRUE)) {
@@ -864,15 +944,11 @@ int ExecCmd::send(const string& data)
         }
     } else if (waitRes == Quit) {
         printError("ExecCmd::send: got Quit");
-        if (!CancelIo(m->m_hInputWrite)) {
-            printError("CancelIo");
-        }
+        cancelPipeIo(m->m_hInputWrite, m->m_oInputWrite);
         return -1;
     } else if (waitRes == Timeout) {
         printError("ExecCmd::send: got Timeout");
-        if (!CancelIo(m->m_hInputWrite)) {
-            printError("CancelIo");
-        }
+        cancelPipeIo(m->m_hInputWrite, m->m_oInputWrite);
         return -1;
     }
     LOGDEB2("ExecCmd::send: returning " << dwWritten << "\n");
@@ -882,6 +958,7 @@ int ExecCmd::send(const string& data)
 #ifndef MIN
 #define MIN(A,B) ((A)<(B)?(A):(B))
 #endif
+
 
 // Read output from the child process's pipe for STDOUT
 // and write to cout in this programme
@@ -937,16 +1014,12 @@ int ExecCmd::receive(string& data, int cnt)
                 LOGDEB1("ExecCmd::recv: ReadFile: " << dwRead << " bytes\n");
             }
         } else if (waitRes == Quit) {
-            if (!CancelIo(m->m_hOutputRead)) {
-                printError("CancelIo");
-            }
+            cancelPipeIo(m->m_hOutputRead, m->m_oOutputRead);
             break;
         } else if (waitRes == Timeout) {
             LOGDEB0("ExecCmd::receive: timeout (" << m->m_timeoutMs << " mS)\n");
             if (m->tooBig()) {
-                if (!CancelIo(m->m_hOutputRead)) {
-                    printError("CancelIo");
-                }
+                cancelPipeIo(m->m_hOutputRead, m->m_oOutputRead);
                 return -1;
             }
             // We only want to cancel if m_advise says so here.
@@ -954,17 +1027,13 @@ int ExecCmd::receive(string& data, int cnt)
                 try {
                     m->m_advise->newData(0);
                 } catch (...) {
-                    if (!CancelIo(m->m_hOutputRead)) {
-                        printError("CancelIo");
-                    }
+                    cancelPipeIo(m->m_hOutputRead, m->m_oOutputRead);
                     throw;
                 }
             }
             if (m->m_killRequest) {
                 LOGINFO("ExecCmd::doexec: cancel request\n");
-                if (!CancelIo(m->m_hOutputRead)) {
-                    printError("CancelIo");
-                }
+                cancelPipeIo(m->m_hOutputRead, m->m_oOutputRead);
                 break;
             }
             goto waitagain;
@@ -994,6 +1063,8 @@ int ExecCmd::getline(string& data)
             char c = m->m_buf[m->m_bufoffs++];
             if (c == '\r')
                 continue;
+            if ((m->m_flags & EXF_FILTER) && data.size() >= 4096)
+                return -1;
             data += c;
             if (c == '\n') {
                 foundnl = true;
@@ -1158,7 +1229,8 @@ int ExecCmd::doexec(const string &cmd, const vector<string>& args,
             }
         }
     } else if (output) {
-        receive(*output);
+        if (receive(*output) < 0)
+            return -1;
     }
     cleaner.inactivate();
     return wait();

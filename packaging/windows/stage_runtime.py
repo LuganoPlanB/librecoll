@@ -14,9 +14,10 @@ import tarfile
 import tempfile
 from zipfile import BadZipFile, ZipFile
 
+from archive_inputs import ARCHIVE_TOOLS, SEVENZIP, SEVENZIP_NOTICES, archive_pins, build_sevenzip
 from document_inputs import DOCUMENT_TOOLS, build_unrtf, document_pins, extract_from_source, stage_pyyaml
 from pristine_probe import INDEX, MACHINES, PYTHON_MODULES, PYTHON_SOURCE, QUERY, archive_members, pe_machine
-from pdf_inputs import POPPLER, POPPLER_TOOLS, pins_for, verified_input
+from pdf_inputs import POPPLER, POPPLER_TOOLS, build_streaming_pdfdetach, pins_for, verified_input
 
 
 LOCK = Path(__file__).with_name("python311.lock.json")
@@ -31,7 +32,7 @@ WINDOWS_DLLS = frozenset("""
     advapi32 avrt bcrypt bcryptprimitives cabinet cfgmgr32 comctl32 comdlg32
     crypt32 cryptbase cryptsp dnsapi dwmapi dwrite gdi32 imagehlp imm32 iphlpapi
     kernel32 kernelbase mpr msi msimg32 msvcrt mswsock ncrypt netapi32 normaliz ntdll
-    ole32 oleacc oleaut32 pathcch powrprof propsys psapi rpcrt4 secur32 setupapi shell32
+    ole32 oleacc oleaut32 pathcch pdh powrprof propsys psapi rpcrt4 secur32 setupapi shell32
     shlwapi user32 userenv ucrtbase usp10 version winhttp wininet winmm wintrust
     wldap32 ws2_32 wsock32 wtsapi32
 """.split())
@@ -192,6 +193,8 @@ def extract_poppler_package(archive, output, prefix, name, tar):
             member == ".PKGINFO"
             or member.startswith(f"{prefix}/share/licenses/")
             or (name == "poppler-data" and member.startswith(f"{prefix}/share/poppler/"))
+            or (name == "poppler" and (member.startswith(f"{prefix}/include/poppler/")
+                                       or member == f"{prefix}/lib/libpoppler.dll.a"))
             or (path.parts[:-1] == (prefix, "bin") and (
                 path.suffix.casefold() == ".dll" or (name == "poppler" and path.name in POPPLER_TOOLS)
             ))
@@ -219,7 +222,7 @@ def stage_utf8_manifest(executable, source, readobj):
     executable.with_suffix(".exe.manifest").write_text(manifest, encoding="utf-8")
 
 
-def stage_poppler(package, inputs, scratch, source, arch, tar, machine, readobj):
+def stage_poppler(package, inputs, scratch, source, arch, tar, machine, readobj, compiler, compiler_pin):
     poppler, _, target = pins_for(arch)
     prefix = target["prefix"]
     licenses = package / POPPLER / "share/licenses"
@@ -256,6 +259,11 @@ def stage_poppler(package, inputs, scratch, source, arch, tar, machine, readobj)
                 shutil.copyfileobj(license_file, output)
 
     binary_dir = scratch / "poppler-poppler" / prefix / "bin"
+    built = scratch / "pdfdetach.exe"
+    build_streaming_pdfdetach(source_archive, poppler["version"], compiler,
+                              binary_dir.parent, scratch / "pdfdetach-build", built)
+    shutil.copyfile(built, binary_dir / built.name)
+    shutil.copyfile(compiler.parent.parent / "LICENSE.TXT", licenses / "poppler/LLVM-runtime.txt")
     seeds = [binary_dir / name for name in POPPLER_TOOLS]
     # NSS discovers these modules at runtime, outside the static import table.
     for name in ("freebl3.dll", "softokn3.dll", "nssckbi.dll"):
@@ -279,6 +287,7 @@ def stage_poppler(package, inputs, scratch, source, arch, tar, machine, readobj)
     }
     return (
         {**poppler, "archives": target["archives"], "publisher_index": target["publisher_index"],
+         "streaming_pdfdetach": {"compiler": compiler_pin, "source": poppler["source"]},
          "resources": resources},
         {name: {"imports": dependencies, "archive": origins[name.casefold()]}
          for name, dependencies in imports.items()},
@@ -316,7 +325,20 @@ def stage_lxml(inputs, interpreter, arch, machine, readobj):
     return {**lxml, "wheel": pin}, imports
 
 
-def stage_documents(package, interpreter, inputs, pdf_inputs, scratch, source, arch, tar, machine, readobj):
+def extract_document_compiler(inputs, scratch, arch, tar):
+    _, target, toolchain = document_pins(arch)
+    compiler_archive = verified_input(toolchain, inputs)
+    toolchain_root = scratch / "llvm-mingw"
+    toolchain_root.mkdir()
+    run_tar(tar, "-xf", compiler_archive, "-C", toolchain_root)
+    toolchain_dir = compiler_archive.name.removesuffix(".zip").removesuffix(".tar.xz")
+    binary_dir = toolchain_root / toolchain_dir / "bin"
+    suffix = ".exe" if sys.platform == "win32" else ""
+    prefix = f"{target['triple']}-clang"
+    return binary_dir / f"{prefix}{suffix}", binary_dir / f"{prefix}++{suffix}", toolchain
+
+
+def stage_documents(package, interpreter, inputs, pdf_inputs, scratch, source, arch, tar, machine, readobj, compiler):
     lock, target, toolchain = document_pins(arch)
     prefixes = package / DOCUMENT_TOOLS
     bin_dir = prefixes / "bin"
@@ -360,13 +382,6 @@ def stage_documents(package, interpreter, inputs, pdf_inputs, scratch, source, a
     iconv_root = scratch / "unrtf-iconv"
     iconv_root.mkdir()
     run_tar(tar, "-xf", iconv_archive, "-C", iconv_root, f"{prefix}/include/iconv.h", f"{prefix}/lib/libiconv.a")
-    compiler_archive = verified_input(toolchain, inputs)
-    toolchain_root = scratch / "llvm-mingw"
-    toolchain_root.mkdir()
-    run_tar(tar, "-xf", compiler_archive, "-C", toolchain_root)
-    toolchain_dir = compiler_archive.name.removesuffix(".zip").removesuffix(".tar.xz")
-    suffix = ".exe" if sys.platform == "win32" else ""
-    compiler = toolchain_root / toolchain_dir / "bin" / f"{target['triple']}-clang{suffix}"
     build_unrtf(unrtf_root, compiler, iconv_root / prefix, bin_dir / "unrtf.exe")
 
     yaml_source = verified_input(lock["pyyaml"]["source"], inputs)
@@ -392,7 +407,52 @@ def stage_documents(package, interpreter, inputs, pdf_inputs, scratch, source, a
     }, binaries
 
 
-def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_inputs, output, arch, readobj, tar):
+def stage_archives(package, interpreter, inputs, scratch, arch, machine, readobj):
+    sevenz, python = archive_pins(arch)
+    tools = package / ARCHIVE_TOOLS
+    tools.mkdir()
+    executable, notices, build = build_sevenzip(
+        verified_input(sevenz["source"], inputs), scratch / "7zip", sevenz["target"], arch,
+    )
+    executable_imports = copy_closure([executable], tools, {}, (), machine=machine, readobj=readobj)
+    for notice in SEVENZIP_NOTICES:
+        shutil.copyfile(notices / notice, tools / notice)
+    binaries = {
+        (ARCHIVE_TOOLS / SEVENZIP).as_posix(): {
+            "imports": executable_imports[SEVENZIP], "sha256": sha256(tools / SEVENZIP),
+        },
+    }
+    site = interpreter / "Lib/site-packages"
+    interpreter_dlls = dlls_at(interpreter)
+    resources = {
+        (ARCHIVE_TOOLS / notice).as_posix(): sha256(tools / notice) for notice in SEVENZIP_NOTICES
+    }
+    for pin in python.values():
+        wheel = verified_input(pin["wheel"], inputs)
+        with ZipFile(wheel) as archive:
+            for member in archive_members(archive):
+                if member.is_dir():
+                    continue
+                path = site / member.filename
+                if path.suffix.casefold() in {".pth", ".exe"} or member.filename.split("/")[0].endswith(".data"):
+                    raise ValueError(f"{wheel.name}: unexpected wheel member {member.filename}")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member) as stream, path.open("xb") as target:
+                    shutil.copyfileobj(stream, target)
+                relative = path.relative_to(package).as_posix()
+                if path.suffix.casefold() in PE_SUFFIXES:
+                    imports = read_imports(path, machine, readobj)
+                    for dependency in imports:
+                        if dependency not in interpreter_dlls and not is_windows_dll(dependency):
+                            raise ValueError(f"{path.name}: unresolved local dependency {dependency}")
+                    binaries[relative] = {"imports": imports, "sha256": sha256(path)}
+                else:
+                    resources[relative] = sha256(path)
+    return {"7zip": {**sevenz, "build": build}, "python": python, "resources": resources}, binaries
+
+
+def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_inputs, archive_inputs,
+                  output, arch, readobj, tar):
     lock = json.loads(LOCK.read_bytes())
     pin = lock["targets"][arch]["embedded"]
     machine = MACHINES[arch]
@@ -443,12 +503,16 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
             shutil.copyfile(module, python_api / module.name)
 
         stage_configuration(source, package)
+        compiler, cpp_compiler, compiler_pin = extract_document_compiler(doc_inputs, Path(scratch), arch, tar)
         poppler, poppler_imports = stage_poppler(
-            package, pdf_inputs, Path(scratch), source, arch, tar, machine, readobj,
+            package, pdf_inputs, Path(scratch), source, arch, tar, machine, readobj, cpp_compiler, compiler_pin,
         )
         lxml, lxml_imports = stage_lxml(pdf_inputs, interpreter, arch, machine, readobj)
         documents, document_binaries = stage_documents(
-            package, interpreter, doc_inputs, pdf_inputs, Path(scratch), source, arch, tar, machine, readobj,
+            package, interpreter, doc_inputs, pdf_inputs, Path(scratch), source, arch, tar, machine, readobj, compiler,
+        )
+        archives, archive_binaries = stage_archives(
+            package, interpreter, archive_inputs, Path(scratch), arch, machine, readobj,
         )
         shutil.copytree(source / "docs", package / "docs")
         shutil.copyfile(source / "src/COPYING", package / "COPYING.txt")
@@ -462,6 +526,7 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
             "poppler": poppler,
             "lxml": lxml,
             "documents": documents,
+            "archives": archives,
             "pe": {
                 (Path(prefix) / name).as_posix(): {"imports": imports, "sha256": sha256(package / prefix / name)}
                 for prefix, rows in (
@@ -474,6 +539,7 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
             path = POPPLER / "bin" / name
             evidence["pe"][path.as_posix()] = {**record, "sha256": sha256(package / path)}
         evidence["pe"].update(document_binaries)
+        evidence["pe"].update(archive_binaries)
         (package / "runtime-inputs.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
         package.rename(output)
 
@@ -481,7 +547,8 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", required=True, choices=MACHINES)
-    for name in ("source", "build", "installed", "crt", "embedded", "pdf-inputs", "doc-inputs", "output", "readobj", "tar"):
+    for name in ("source", "build", "installed", "crt", "embedded", "pdf-inputs", "doc-inputs",
+                 "archive-inputs", "output", "readobj", "tar"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
     paths = {key: value.resolve() if isinstance(value, Path) else value for key, value in vars(args).items()}
