@@ -125,6 +125,13 @@
       "rationale": "Share extraction limits across an item, confine external filter work, and clean up workers and descendants on timeout or cancellation.",
       "tests": "Exercise archive expansion, entry and depth limits, malformed and encrypted inputs, path validation, timed-out descendants, cancellation and recovery. Compile a staged-header consumer and compare public class layouts with the baseline.",
       "remove_when": "Upstream provides cumulative item budgets, private filter directories and descendant cleanup."
+    },
+    {
+      "file": "013-opt-in-bundle-ocr.patch",
+      "paths": ["src/filters/rclimgp.py", "src/filters/rclpdf.py"],
+      "rationale": "Dispatch the headless bundle to its metadata and bounded page OCR adapters.",
+      "tests": "Index scanned images, mixed PDFs and digital PDFs with OCR disabled, enabled, and missing language data; replay profile cache hits and invalidation.",
+      "remove_when": "Upstream supports the bundle's optional OCR dependency discovery and page-selective OCR."
     }
   ]
 }

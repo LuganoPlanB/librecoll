@@ -153,7 +153,21 @@ def verify_archive(path, expected_digest, machine):
     return inventory
 
 
-def validate_offline_relocations(packages, archive, expected_digest, machine):
+def validate_negative_relocation(package, other_packages, inventory, missing_files, request_access):
+    for other in other_packages:
+        verify_relocation_paths([other, package])
+    names = {row["path"] for row in inventory["files"]}
+    omitted = set(missing_files)
+    if not omitted.issubset(names):
+        raise ValueError("the reviewed package does not contain every negative-control resource")
+    expected = {
+        "files": [row for row in inventory["files"] if row["path"] not in omitted],
+        "directories": inventory["directories"],
+    }
+    validate_package(package, expected, request_access)
+
+
+def validate_offline_relocations(packages, archive, expected_digest, machine, *, negative_controls=()):
     verify_relocation_paths(packages)
     if ctypes.WinDLL("shell32").IsUserAnAdmin():
         raise ValueError("offline replay requires an unelevated account")
@@ -161,6 +175,8 @@ def validate_offline_relocations(packages, archive, expected_digest, machine):
     request_access = windows_write_access()
     for package in packages:
         validate_package(package, inventory, request_access)
+    for package, missing_files in negative_controls:
+        validate_negative_relocation(package, packages, inventory, missing_files, request_access)
 
 
 def main():

@@ -16,6 +16,7 @@ from zipfile import BadZipFile, ZipFile
 
 from archive_inputs import ARCHIVE_TOOLS, SEVENZIP, SEVENZIP_NOTICES, archive_pins, build_sevenzip
 from document_inputs import DOCUMENT_TOOLS, build_unrtf, document_pins, extract_from_source, stage_pyyaml
+from media_inputs import IMAGE_DISPATCH, IMAGE_HANDLER, IMAGE_MIMES, media_pins
 from pristine_probe import INDEX, MACHINES, PYTHON_MODULES, PYTHON_SOURCE, QUERY, archive_members, pe_machine
 from pdf_inputs import POPPLER, POPPLER_TOOLS, build_streaming_pdfdetach, pins_for, verified_input
 
@@ -33,7 +34,7 @@ WINDOWS_DLLS = frozenset("""
     crypt32 cryptbase cryptsp dnsapi dwmapi dwrite gdi32 imagehlp imm32 iphlpapi
     kernel32 kernelbase mpr msi msimg32 msvcrt mswsock ncrypt netapi32 normaliz ntdll
     ole32 oleacc oleaut32 pathcch pdh powrprof propsys psapi rpcrt4 secur32 setupapi shell32
-    shlwapi user32 userenv ucrtbase usp10 version winhttp wininet winmm wintrust
+    shlwapi user32 userenv ucrtbase usp10 version winhttp wininet winmm wintrust xmllite
     wldap32 ws2_32 wsock32 wtsapi32
 """.split())
 API_SET = re.compile(r"(?:api|ext)-ms-win-[a-z0-9-]+-l[0-9]+-[0-9]+-[0-9]+\.dll")
@@ -451,7 +452,76 @@ def stage_archives(package, interpreter, inputs, scratch, arch, machine, readobj
     return {"7zip": {**sevenz, "build": build}, "python": python, "resources": resources}, binaries
 
 
-def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_inputs, archive_inputs,
+def stage_media(package, interpreter, inputs, source, arch, machine, readobj):
+    pins = media_pins(arch)
+    site = interpreter / "Lib/site-packages"
+    resources = {}
+    binaries = {}
+    interpreter_dlls = dlls_at(interpreter)
+    for name, pin in pins.items():
+        wheel = verified_input(pin["wheel"], inputs)
+        package_name = "PIL" if name == "pillow" else "mutagen"
+        project_version = f"{name}-{pin['version']}"
+        with ZipFile(wheel) as archive:
+            for member in archive_members(archive):
+                if member.is_dir():
+                    continue
+                if name == "mutagen" and member.filename.startswith((
+                    f"{project_version}.data/scripts/", f"{project_version}.data/data/share/man/",
+                )):
+                    # The runtime uses the library, without the wheel's command-line programs.
+                    continue
+                path = site / member.filename
+                if (member.filename.split("/")[0] not in {package_name, f"{project_version}.dist-info"}
+                        or path.suffix.casefold() in {".pth", ".exe", ".dll"}):
+                    raise ValueError(f"{wheel.name}: unexpected wheel member {member.filename}")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member) as original, path.open("xb") as target:
+                    shutil.copyfileobj(original, target)
+                relative = path.relative_to(package).as_posix()
+                if path.suffix.casefold() == ".pyd":
+                    if name != "pillow":
+                        raise ValueError(f"{wheel.name}: unexpected native extension {member.filename}")
+                    imports = read_imports(path, machine, readobj)
+                    if PYTHON_DLL not in imports:
+                        raise ValueError(f"{path.name}: expected CPython 3.11 ABI")
+                    for dependency in imports:
+                        if dependency not in interpreter_dlls and not is_windows_dll(dependency):
+                            raise ValueError(f"{path.name}: unresolved local dependency {dependency}")
+                    binaries[relative] = {"imports": imports, "sha256": sha256(path)}
+                else:
+                    resources[relative] = sha256(path)
+
+    win_tag = {"x86_64": "win_amd64", "arm64": "win_arm64"}[arch]
+    required = (
+        site / f"PIL/_imaging.cp311-{win_tag}.pyd",
+        site / f"pillow-{pins['pillow']['version']}.dist-info/licenses/LICENSE",
+        site / "mutagen/__init__.py",
+        site / f"mutagen-{pins['mutagen']['version']}.dist-info/licenses/COPYING",
+    )
+    for resource in required:
+        if not resource.is_file():
+            raise ValueError(f"media wheel missing {resource.relative_to(site)}")
+
+    filters = package / "Share/filters"
+    adapters = (IMAGE_HANDLER, "rclbundleocr.py")
+    for adapter in adapters:
+        shutil.copyfile(source / "packaging/windows" / adapter, filters / adapter)
+    mimeconf = package / "Share/examples/windows/mimeconf"
+    config = mimeconf.read_text(encoding="utf-8")
+    for mime in IMAGE_MIMES:
+        config, count = re.subn(
+            rf"^{re.escape(mime)} = execm rclimg\.exe$", f"{mime} = execm {IMAGE_DISPATCH}", config, flags=re.M,
+        )
+        if count != 1:
+            raise ValueError(f"expected exactly one Windows image handler for {mime}")
+    mimeconf.write_text(config, encoding="utf-8", newline="\n")
+    for resource in (mimeconf, *(filters / name for name in (*adapters, IMAGE_DISPATCH, "rclaudio.py"))):
+        resources[resource.relative_to(package).as_posix()] = sha256(resource)
+    return {"python": pins, "resources": resources}, binaries
+
+
+def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_inputs, archive_inputs, media_inputs,
                   output, arch, readobj, tar):
     lock = json.loads(LOCK.read_bytes())
     pin = lock["targets"][arch]["embedded"]
@@ -514,6 +584,7 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
         archives, archive_binaries = stage_archives(
             package, interpreter, archive_inputs, Path(scratch), arch, machine, readobj,
         )
+        media, media_binaries = stage_media(package, interpreter, media_inputs, source, arch, machine, readobj)
         shutil.copytree(source / "docs", package / "docs")
         shutil.copyfile(source / "src/COPYING", package / "COPYING.txt")
         shutil.copyfile(source / "packaging/windows/RUNTIME.md", package / "README-windows-build.txt")
@@ -527,6 +598,7 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
             "lxml": lxml,
             "documents": documents,
             "archives": archives,
+            "media": media,
             "pe": {
                 (Path(prefix) / name).as_posix(): {"imports": imports, "sha256": sha256(package / prefix / name)}
                 for prefix, rows in (
@@ -540,6 +612,7 @@ def stage_runtime(*, source, build, installed, crt, embedded, pdf_inputs, doc_in
             evidence["pe"][path.as_posix()] = {**record, "sha256": sha256(package / path)}
         evidence["pe"].update(document_binaries)
         evidence["pe"].update(archive_binaries)
+        evidence["pe"].update(media_binaries)
         (package / "runtime-inputs.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
         package.rename(output)
 
@@ -548,7 +621,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", required=True, choices=MACHINES)
     for name in ("source", "build", "installed", "crt", "embedded", "pdf-inputs", "doc-inputs",
-                 "archive-inputs", "output", "readobj", "tar"):
+                 "archive-inputs", "media-inputs", "output", "readobj", "tar"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
     paths = {key: value.resolve() if isinstance(value, Path) else value for key, value in vars(args).items()}

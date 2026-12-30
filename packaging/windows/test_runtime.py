@@ -91,11 +91,13 @@ class RuntimeStagingTests(unittest.TestCase):
             patch.object(stage_runtime, "stage_lxml", return_value=({}, {})),
             patch.object(stage_runtime, "stage_documents", return_value=({}, {})),
             patch.object(stage_runtime, "stage_archives", return_value=({}, {})),
+            patch.object(stage_runtime, "stage_media", return_value=({}, {})),
         ):
             stage_runtime.stage_runtime(
                 source=self.source, build=self.root / "build", installed=self.installed,
                 crt=self.crt, embedded=self.embedded, output=self.output, arch="arm64", readobj="fixture-readobj",
-                pdf_inputs=self.root, doc_inputs=self.root, archive_inputs=self.root, tar="fixture-tar",
+                pdf_inputs=self.root, doc_inputs=self.root, archive_inputs=self.root, media_inputs=self.root,
+                tar="fixture-tar",
             )
 
     def test_isolated_python_and_transitive_dlls(self):

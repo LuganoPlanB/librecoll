@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -34,10 +33,11 @@ CASE_IDS = (
     "missing-maps.index", "missing-maps.text", "missing-maps.doc", "missing-maps.rtf",
 )
 MISSING_MAPS = (("antiword", "UTF-8.txt"), ("unrtf", "SYMBOL.charmap"))
-INCOMPLETE_BUNDLE = "移設 incomplete bundle"
+MISSING_MAP_FILES = tuple((DOCUMENT_TOOLS / "share" / tool / filename).as_posix()
+                          for tool, filename in MISSING_MAPS)
 
 
-def run_documents(package, root, checks, label, timeout):
+def run_documents(package, root, checks, label, timeout, *, missing_maps_package):
     root.mkdir()
 
     def scenario(name):
@@ -139,25 +139,18 @@ def run_documents(package, root, checks, label, timeout):
         query("missing", missing_profile, missing_docs, work, env, TEXT)
         query("missing", missing_profile, missing_docs, work, env, DOCX, missing=True)
 
-    incomplete = root / INCOMPLETE_BUNDLE
-    shutil.copytree(package, incomplete)
-    for tool, filename in MISSING_MAPS:
-        resource = incomplete / DOCUMENT_TOOLS / "share" / tool / filename
-        resource.parent.chmod(resource.parent.stat().st_mode | stat.S_IWUSR)
-        resource.chmod(resource.stat().st_mode | stat.S_IWUSR)
-        resource.unlink()
     map_root = root / "missing-maps"
     map_root.mkdir()
-    profile, map_docs, work, env = isolated_profile(map_root, incomplete)
+    profile, map_docs, work, env = isolated_profile(map_root, missing_maps_package)
     for fixture in (TEXT, DOC, RTF):
         shutil.copyfile(documents / fixture.filename, map_docs / fixture.filename)
     with (profile / "recoll.conf").open("a", encoding="utf-8") as config:
         config.write("idxloglevel = 4\nidxlogfilename = stderr\n")
-    if index("missing-maps", profile, work, env, active_package=incomplete):
+    if index("missing-maps", profile, work, env, active_package=missing_maps_package):
         for fixture in (TEXT, DOC, RTF):
             query(
                 "missing-maps", profile, map_docs, work, env, fixture,
-                missing=fixture != TEXT, active_package=incomplete,
+                missing=fixture != TEXT, active_package=missing_maps_package,
             )
     return hashes
 
@@ -166,35 +159,41 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", required=True, choices=MACHINES)
     parser.add_argument("--package", required=True, type=Path, action="append")
+    parser.add_argument("--missing-maps", required=True, type=Path,
+                        help="independently provisioned read-only package without the two fixture maps")
     parser.add_argument("--zip", required=True, type=Path)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--timeout", type=int, default=60, help="seconds per Recoll command")
     args = parser.parse_args()
     packages = [path.absolute() for path in args.package]
+    missing_maps = args.missing_maps.absolute()
 
     if len(packages) != 2 or not re.fullmatch(r"[a-fA-F0-9]{64}", args.sha256):
         parser.error("replay requires two --package directories and a 64-digit --sha256")
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
-    if any(args.report.resolve().is_relative_to(path.resolve()) for path in packages):
+    if any(args.report.resolve().is_relative_to(path.resolve()) for path in (*packages, missing_maps)):
         parser.error("--report must be outside the package directories")
 
     checks = []
     report = {
         "schema": 1, "arch": args.arch, "zip": str(args.zip.resolve()), "zip_sha256": args.sha256.lower(),
         "observed_at": datetime.now(timezone.utc).isoformat(), "packages": list(map(str, packages)),
-        "fixtures": {}, "checks": checks,
+        "missing_maps": str(missing_maps), "fixtures": {}, "checks": checks,
     }
     try:
         machine = MACHINES[args.arch]
         require_native_environment(machine)
-        validate_offline_relocations(packages, args.zip, report["zip_sha256"], machine)
+        validate_offline_relocations(
+            packages, args.zip, report["zip_sha256"], machine, negative_controls=[(missing_maps, MISSING_MAP_FILES)],
+        )
         with tempfile.TemporaryDirectory(prefix="recoll-documents-") as directory:
             for slot, package in enumerate(packages, start=1):
                 label = f"relocation-{slot}"
                 report["fixtures"][label] = run_documents(
                     package, Path(directory).resolve() / label, checks, label, args.timeout,
+                    missing_maps_package=missing_maps,
                 )
     except (OSError, ValueError, BadZipFile, RuntimeError) as exc:
         report["error"] = str(exc)

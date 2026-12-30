@@ -162,5 +162,10 @@ class ImgTagExtractor(RclBaseHandler):
 if __name__ == "__main__":
     _execdir = os.path.dirname(sys.argv[0])
     proto = rclexecm.RclExecM()
-    extract = ImgTagExtractor(proto)
+    if os.path.isfile(os.path.join(_execdir, "rclimagetags.py")):
+        # The headless bundle provides its own metadata and bounded OCR reader.
+        from rclimagetags import ImageTagExtractor
+        extract = ImageTagExtractor(proto)
+    else:
+        extract = ImgTagExtractor(proto)
     rclexecm.main(proto, extract)

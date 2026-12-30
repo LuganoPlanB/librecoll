@@ -154,6 +154,8 @@ class DocumentReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             scratch = Path(directory)
             package = scratch / "移設 bundle"
+            incomplete = scratch / "移設 missing maps"
+            incomplete.mkdir()
             commands = []
             for tool, filename in probe.MISSING_MAPS:
                 resource = package / DOCUMENT_TOOLS / "share" / tool / filename
@@ -164,7 +166,7 @@ class DocumentReplayTests(unittest.TestCase):
                 name = cwd.parent.name
                 profile = cwd.parent / "profile"
                 self.assertEqual(argv[1:3], ["-c", str(profile)])
-                active_package = scratch / "probe" / probe.INCOMPLETE_BUNDLE if name == "missing-maps" else package
+                active_package = incomplete if name == "missing-maps" else package
                 self.assertEqual(Path(argv[0]).parent, active_package)
                 self.assertEqual(env["PATH"].split(os.pathsep), [str(active_package), str(scratch / "system/System32")])
                 self.assertNotIn("RECOLL_DATADIR", env)
@@ -205,7 +207,9 @@ class DocumentReplayTests(unittest.TestCase):
             checks = []
             with patch.dict(os.environ, {"SystemRoot": str(scratch / "system"), "RECOLL_DATADIR": "foreign"}, clear=True):
                 with patch.object(probe, "run_bounded", side_effect=execute):
-                    hashes = probe.run_documents(package, scratch / "probe", checks, "relocation-1", 17)
+                    hashes = probe.run_documents(
+                        package, scratch / "probe", checks, "relocation-1", 17, missing_maps_package=incomplete,
+                    )
             return checks, commands, hashes
 
     def test_all_document_and_profile_assertions_execute(self):

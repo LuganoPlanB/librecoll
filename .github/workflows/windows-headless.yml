@@ -140,7 +140,7 @@ jobs:
         working-directory: src
         run: meson compile -C build-headless
 
-      - name: Acquire pinned PDF, document and archive dependencies
+      - name: Acquire pinned PDF, document, archive and media dependencies
         shell: pwsh
         run: |
           python packaging/windows/pdf_inputs.py --arch "${{ matrix.arch }}" --output (Join-Path $env:RUNNER_TEMP "recoll-pdf")
@@ -148,6 +148,8 @@ jobs:
           python packaging/windows/document_inputs.py --arch "${{ matrix.arch }}" --output (Join-Path $env:RUNNER_TEMP "recoll-documents")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/windows/archive_inputs.py --arch "${{ matrix.arch }}" --output (Join-Path $env:RUNNER_TEMP "recoll-archives")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/windows/media_inputs.py --arch "${{ matrix.arch }}" --output (Join-Path $env:RUNNER_TEMP "recoll-media")
 
       - name: Package binaries and standalone runtime
         shell: pwsh
@@ -169,6 +171,7 @@ jobs:
             --embedded $embedded --pdf-inputs (Join-Path $env:RUNNER_TEMP "recoll-pdf") `
             --doc-inputs (Join-Path $env:RUNNER_TEMP "recoll-documents") `
             --archive-inputs (Join-Path $env:RUNNER_TEMP "recoll-archives") `
+            --media-inputs (Join-Path $env:RUNNER_TEMP "recoll-media") `
             --output $dist --arch "${{ matrix.arch }}" --readobj $llvm --tar $tar
 
       - name: Check packaged help and import during build
@@ -178,7 +181,7 @@ jobs:
           python -IB packaging/windows/runtime_probe.py --build-check --arch "${{ matrix.arch }}" `
             --package $dist --report (Join-Path $env:RUNNER_TEMP "recoll-runtime-build-check.json")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & (Join-Path $dist "Share\filters\python\python.exe") -IB -c "from lxml import etree; import yaml, py7zr; print(etree.LXML_VERSION, yaml.__version__, py7zr.__version__)"
+          & (Join-Path $dist "Share\filters\python\python.exe") -IB -c "from lxml import etree; from PIL import Image; import yaml, py7zr, mutagen; print(etree.LXML_VERSION, yaml.__version__, py7zr.__version__, Image.__version__, mutagen.version_string)"
 
       - name: Create release archive
         shell: pwsh
@@ -188,11 +191,29 @@ jobs:
           $archive = Join-Path (Resolve-Path "dist") "recoll-headless-windows-${{ matrix.arch }}.zip"
           Compress-Archive -Path "$dist\*" -DestinationPath $archive -Force
 
+      - name: Build optional Tesseract OCR pack
+        shell: pwsh
+        run: |
+          $inputs = Join-Path $env:RUNNER_TEMP "recoll-ocr"
+          python packaging/windows/ocr_pack.py --arch "${{ matrix.arch }}" --inputs $inputs --acquire
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/windows/ocr_pack.py --arch "${{ matrix.arch }}" --inputs $inputs `
+            --output "src/dist/recoll-headless-windows-ocr-${{ matrix.arch }}.zip" `
+            --readobj (Get-Command llvm-readobj.exe -CommandType Application).Source `
+            --tar (Join-Path $env:SystemRoot "System32\tar.exe")
+
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:
           name: recoll-headless-windows-${{ matrix.arch }}
           path: src/dist/recoll-headless-windows-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+      - name: Upload optional OCR artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: recoll-headless-windows-ocr-${{ matrix.arch }}
+          path: src/dist/recoll-headless-windows-ocr-${{ matrix.arch }}.zip
           if-no-files-found: error
 
   release:
