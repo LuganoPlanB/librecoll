@@ -9,7 +9,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import distribution_audit as audit
-from distribution_source import source_pins
+from distribution_source import source_pins, stage_nested_notices
 from test_runtime import write_pe
 
 
@@ -181,6 +181,13 @@ class DistributionAuditTests(unittest.TestCase):
             archive.writestr("recipe/input.txt", b"-----BEGIN OPENSSH PRIVATE KEY-----\n" + b"A" * 48)
         with self.assertRaisesRegex(ValueError, "credential signature"):
             audit.verify_fulfillment("controlled", {**record, "sha256": audit.sha256(path)}, self.root)
+
+    def test_chm_notice_matches_checked_out_source(self):
+        stage_nested_notices(self.root, "chm", audit.SOURCE)
+        notice = self.root / "Share/filters/chm-tools/licenses/NOTICE-LZX.txt"
+        self.assertEqual(notice.read_bytes(), (
+            audit.SOURCE / "packaging/windows/distribution-notices/nested/NOTICE-LZX.txt"
+        ).read_bytes())
 
     def test_inventory_rejects_an_omitted_nested_chm_notice(self):
         path = audit.PACKS["chm"].as_posix()

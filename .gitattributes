@@ -1,0 +1,5 @@
+# Windows package manifests and the LZX notice pin hash the exact Git bytes.
+/src/python/pychm/recollchm/lzx.c -text
+/maintenance/upstream/upstream.lock.json -text
+/packaging/windows/*.lock.json -text
+/vcpkg.json -text
