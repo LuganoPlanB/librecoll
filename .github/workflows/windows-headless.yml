@@ -127,6 +127,11 @@ jobs:
             !${{ runner.temp }}/recoll-vcpkg-cache/downloads/tools
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
+      - name: Set up sccache for Recoll compilation
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.23.0
+
       - name: Configure native dependency environment
         shell: pwsh
         run: |
@@ -139,8 +144,9 @@ jobs:
           "RECOLL_READOBJ=$readobj" | Out-File -FilePath $env:GITHUB_ENV -Append
           "VCPKG_ROOT=$env:RUNVCPKG_VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append
           (Join-Path $installed "bin") | Out-File -FilePath $env:GITHUB_PATH -Append
-          "CC=cl" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "CXX=cl" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SCCACHE_GHA_ENABLED=on" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "CC=sccache cl" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "CXX=sccache cl" | Out-File -FilePath $env:GITHUB_ENV -Append
           "INCLUDE=$(Join-Path $installed 'include');$env:INCLUDE" | Out-File -FilePath $env:GITHUB_ENV -Append
           "LIB=$(Join-Path $installed 'lib');$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append
           "PKG_CONFIG=$pkgconf" | Out-File -FilePath $env:GITHUB_ENV -Append
