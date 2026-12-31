@@ -8,6 +8,7 @@
   },
   "owned": {
     "files": [
+      ".gitattributes",
       ".github/vcpkg-triplets/arm64-windows-release.cmake",
       ".github/vcpkg-triplets/x64-windows-release.cmake",
       ".github/workflows/windows-headless.yml",
